@@ -1,6 +1,6 @@
 {
-  "name": "GymTrack · Schede Palestra",
-  "short_name": "GymTrack",
+  "name": "APPALE · Schede Palestra",
+  "short_name": "APPALE",
   "description": "Web app mobile-first per seguire schede di allenamento, carichi e timer di recupero in palestra.",
   "start_url": "/",
   "scope": "/",

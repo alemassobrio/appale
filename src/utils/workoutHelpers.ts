@@ -47,9 +47,11 @@ export function getLastExerciseRecord(
   history: WorkoutSession[],
 ): LastExerciseRecord | null {
   const normalizedName = exerciseName.trim().toLowerCase()
-  const sorted = [...history].sort((a, b) => b.completedAt - a.completedAt)
+  let latestRecord: LastExerciseRecord | null = null
+  let latestCompletedAt = Number.NEGATIVE_INFINITY
 
-  for (const session of sorted) {
+  for (const session of history) {
+    if (session.completedAt <= latestCompletedAt) continue
     const match = session.exercises.find(
       (ex) =>
         ex.exerciseId === exerciseId ||
@@ -59,14 +61,15 @@ export function getLastExerciseRecord(
       const completedSets = match.sets.filter((s) => s.completed)
       const setsToUse = completedSets.length > 0 ? completedSets : match.sets
       if (setsToUse.length > 0) {
-        return {
+        latestRecord = {
           completedAt: session.completedAt,
           sets: setsToUse,
         }
+        latestCompletedAt = session.completedAt
       }
     }
   }
-  return null
+  return latestRecord
 }
 
 export function buildActiveWorkoutFromPlan(

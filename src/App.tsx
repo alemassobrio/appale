@@ -16,6 +16,7 @@ import { unlockAudio } from './utils/audio'
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('home')
   const [savedToast, setSavedToast] = useState<string | null>(null)
+  const [homeEntryKey, setHomeEntryKey] = useState(0)
 
   const store = useWorkoutStore()
   const restTimer = useRestTimer()
@@ -29,6 +30,13 @@ export function App() {
       restTimer.stop()
       setActiveTab('workout')
     }
+  }
+
+  const handleSelectTab = (tab: AppTab) => {
+    if (tab === 'home' && activeTab !== 'home') {
+      setHomeEntryKey((key) => key + 1)
+    }
+    setActiveTab(tab)
   }
 
   const handleCompleteNextSet = (
@@ -77,7 +85,7 @@ export function App() {
   const handleFinishWorkout = () => {
     const saved = store.finishWorkout()
     restTimer.stop()
-    setActiveTab('home')
+    handleSelectTab('home')
 
     if (saved) {
       setSavedToast(`Allenamento "${saved.planName}" salvato!`)
@@ -92,14 +100,14 @@ export function App() {
   const handleDiscardWorkout = () => {
     store.discardWorkout()
     restTimer.stop()
-    setActiveTab('home')
+    handleSelectTab('home')
   }
 
   const getHeaderMeta = (): { title: string; subtitle?: string } => {
     switch (activeTab) {
       case 'home':
         return {
-          title: 'GymTrack',
+          title: 'APPALE',
           subtitle: 'Schede & Allenamento',
         }
       case 'workout':
@@ -133,7 +141,8 @@ export function App() {
   return (
     <MobileShell
       activeTab={activeTab}
-      onSelectTab={setActiveTab}
+      onSelectTab={handleSelectTab}
+      onBackHome={() => handleSelectTab('home')}
       hasActiveWorkout={store.activeWorkout !== null}
       headerTitle={headerMeta.title}
       headerSubtitle={headerMeta.subtitle}
@@ -195,36 +204,43 @@ export function App() {
       ) : null}
 
       {activeTab === 'home' ? (
-        <HomeView
-          plans={store.plans}
-          history={store.history}
-          activeWorkout={store.activeWorkout}
-          getPlanLastSessionDate={store.getPlanLastSessionDate}
-          onStartPlan={handleStartPlan}
-          onResumeWorkout={() => setActiveTab('workout')}
-          onDeleteSession={store.deleteSession}
-          onOpenManage={() => setActiveTab('manage')}
-        />
+        <div
+          key={homeEntryKey}
+          className={homeEntryKey > 0 ? 'home-entry__content' : undefined}
+        >
+          <HomeView
+            plans={store.plans}
+            history={store.history}
+            activeWorkout={store.activeWorkout}
+            getPlanLastSessionDate={store.getPlanLastSessionDate}
+            onStartPlan={handleStartPlan}
+            onResumeWorkout={() => setActiveTab('workout')}
+            onDeleteSession={store.deleteSession}
+            onOpenManage={() => setActiveTab('manage')}
+          />
+        </div>
       ) : null}
 
       {activeTab === 'workout' ? (
-        <WorkoutView
-          activeWorkout={store.activeWorkout}
-          plans={store.plans}
-          getExerciseHistory={store.getExerciseHistory}
-          wakeLockSupported={wakeLock.isSupported}
-          wakeLockEnabled={wakeLock.isEnabled}
-          wakeLockActive={wakeLock.isActive}
-          onToggleWakeLock={wakeLock.toggle}
-          onStartPlan={handleStartPlan}
-          onUpdateSet={store.updateSetValues}
-          onCompleteNextSet={handleCompleteNextSet}
-          onUndoLastSet={store.undoLastSet}
-          onAddSet={store.addSetToActiveExercise}
-          onRemoveSet={store.removeSetFromActiveExercise}
-          onFinishWorkout={handleFinishWorkout}
-          onDiscardWorkout={handleDiscardWorkout}
-        />
+        <div className="live-entry__content">
+          <WorkoutView
+            activeWorkout={store.activeWorkout}
+            plans={store.plans}
+            getExerciseHistory={store.getExerciseHistory}
+            wakeLockSupported={wakeLock.isSupported}
+            wakeLockEnabled={wakeLock.isEnabled}
+            wakeLockActive={wakeLock.isActive}
+            onToggleWakeLock={wakeLock.toggle}
+            onStartPlan={handleStartPlan}
+            onUpdateSet={store.updateSetValues}
+            onCompleteNextSet={handleCompleteNextSet}
+            onUndoLastSet={store.undoLastSet}
+            onAddSet={store.addSetToActiveExercise}
+            onRemoveSet={store.removeSetFromActiveExercise}
+            onFinishWorkout={handleFinishWorkout}
+            onDiscardWorkout={handleDiscardWorkout}
+          />
+        </div>
       ) : null}
 
       {activeTab === 'manage' ? (
