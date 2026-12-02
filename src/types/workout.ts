@@ -1,0 +1,72 @@
+export interface Exercise {
+  id: string
+  name: string
+  sets: number
+  targetReps: string
+  restSeconds: number
+  defaultWeight: number
+  weightStep: number
+  notes: string
+}
+
+export interface WorkoutPlan {
+  id: string
+  name: string
+  subtitle?: string
+  exercises: Exercise[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CompletedSetLog {
+  setNumber: number
+  weight: number
+  reps: number
+  completed: boolean
+  completedAt?: number
+}
+
+export interface ExerciseSessionLog {
+  exerciseId: string
+  exerciseName: string
+  targetReps: string
+  restSeconds: number
+  weightStep: number
+  notes: string
+  sets: CompletedSetLog[]
+}
+
+export interface WorkoutSession {
+  id: string
+  planId: string
+  planName: string
+  startedAt: number
+  completedAt: number
+  exercises: ExerciseSessionLog[]
+}
+
+export interface ActiveWorkout {
+  sessionId: string
+  planId: string
+  planName: string
+  startedAt: number
+  exercises: ExerciseSessionLog[]
+}
+
+export interface RestTimerState {
+  isRunning: boolean
+  isPaused: boolean
+  durationSeconds: number
+  endTime: number | null
+  remainingWhenPaused: number | null
+  label?: string
+}
+
+export interface AppBackupPayload {
+  version: number
+  exportedAt: string
+  plans: WorkoutPlan[]
+  history: WorkoutSession[]
+}
+
+export type AppTab = 'home' | 'workout' | 'manage' | 'backup'

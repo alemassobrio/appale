@@ -1,0 +1,37 @@
+@import "tailwindcss";
+@import "./styles/theme.css";
+
+@theme {
+  --color-app: var(--theme-bg-app);
+  --color-surface: var(--theme-bg-surface);
+  --color-elevated: var(--theme-bg-elevated);
+  --color-interactive: var(--theme-bg-interactive);
+  --color-interactive-hover: var(--theme-bg-interactive-hover);
+  --color-overlay: var(--theme-bg-overlay);
+
+  --color-border-subtle: var(--theme-border-subtle);
+  --color-border-default: var(--theme-border-default);
+  --color-border-strong: var(--theme-border-strong);
+
+  --color-text-primary: var(--theme-text-primary);
+  --color-text-secondary: var(--theme-text-secondary);
+  --color-text-muted: var(--theme-text-muted);
+  --color-text-on-accent: var(--theme-text-on-accent);
+
+  --color-accent: var(--theme-accent);
+  --color-accent-hover: var(--theme-accent-hover);
+  --color-accent-soft: var(--theme-accent-soft);
+  --color-accent-border: var(--theme-accent-border);
+
+  --color-info: var(--theme-info);
+  --color-info-soft: var(--theme-info-soft);
+
+  --color-warning: var(--theme-warning);
+  --color-warning-soft: var(--theme-warning-soft);
+
+  --color-danger: var(--theme-danger);
+  --color-danger-soft: var(--theme-danger-soft);
+
+  --radius-card: var(--theme-radius-lg);
+  --radius-control: var(--theme-radius-md);
+}

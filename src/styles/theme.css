@@ -1,0 +1,86 @@
+/**
+ * Centralized Design Tokens (Dark Mode Minimal)
+ * ---------------------------------------------------------------------------
+ * To redesign the entire look & feel of the app in the future without touching
+ * any logic or component structure, modify only the CSS variables below.
+ */
+:root {
+  /* Backgrounds & Surfaces */
+  --theme-bg-app: #09090b;
+  --theme-bg-surface: #121216;
+  --theme-bg-elevated: #1a1a21;
+  --theme-bg-interactive: #23232c;
+  --theme-bg-interactive-hover: #2d2d38;
+  --theme-bg-overlay: rgba(9, 9, 11, 0.85);
+
+  /* Borders */
+  --theme-border-subtle: rgba(255, 255, 255, 0.06);
+  --theme-border-default: rgba(255, 255, 255, 0.11);
+  --theme-border-strong: rgba(255, 255, 255, 0.22);
+
+  /* Typography */
+  --theme-text-primary: #f4f4f5;
+  --theme-text-secondary: #a1a1aa;
+  --theme-text-muted: #71717a;
+  --theme-text-on-accent: #052e16;
+
+  /* Brand & Semantic Accents */
+  --theme-accent: #22c55e;
+  --theme-accent-hover: #16a34a;
+  --theme-accent-soft: rgba(34, 197, 94, 0.14);
+  --theme-accent-border: rgba(34, 197, 94, 0.32);
+
+  --theme-info: #38bdf8;
+  --theme-info-soft: rgba(56, 189, 248, 0.14);
+
+  --theme-warning: #f59e0b;
+  --theme-warning-soft: rgba(245, 158, 11, 0.15);
+
+  --theme-danger: #ef4444;
+  --theme-danger-soft: rgba(239, 68, 68, 0.15);
+
+  /* Radii */
+  --theme-radius-sm: 0.5rem;
+  --theme-radius-md: 0.75rem;
+  --theme-radius-lg: 1rem;
+  --theme-radius-xl: 1.25rem;
+  --theme-radius-pill: 9999px;
+
+  /* Shadows */
+  --theme-shadow-card: 0 2px 12px rgba(0, 0, 0, 0.35);
+  --theme-shadow-floating: 0 12px 32px rgba(0, 0, 0, 0.65);
+
+  /* Layout Metrics */
+  --theme-header-height: 3.5rem;
+  --theme-nav-height: 4.25rem;
+}
+
+html,
+body {
+  background-color: var(--theme-bg-app);
+  color: var(--theme-text-primary);
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter',
+    system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* Prevent accidental double-tap zoom on rapid +/- taps on iOS */
+  touch-action: manipulation;
+  overscroll-behavior-y: contain;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

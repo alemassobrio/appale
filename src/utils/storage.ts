@@ -1,0 +1,150 @@
+import type {
+  ActiveWorkout,
+  AppBackupPayload,
+  RestTimerState,
+  WorkoutPlan,
+  WorkoutSession,
+} from '../types/workout'
+
+export const STORAGE_KEYS = {
+  PLANS: 'gymtrack.v1.plans',
+  HISTORY: 'gymtrack.v1.history',
+  ACTIVE_WORKOUT: 'gymtrack.v1.activeWorkout',
+  REST_TIMER: 'gymtrack.v1.restTimer',
+  WAKE_LOCK_PREF: 'gymtrack.v1.wakeLockEnabled',
+} as const
+
+export const BACKUP_VERSION = 1
+
+export function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key)
+    if (!raw) return fallback
+    return JSON.parse(raw) as T
+  } catch {
+    return fallback
+  }
+}
+
+export function writeStorage<T>(key: string, value: T): boolean {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function removeStorage(key: string): void {
+  try {
+    window.localStorage.removeItem(key)
+  } catch {
+    // Ignore storage removal errors in private browsing
+  }
+}
+
+export function createBackupPayload(
+  plans: WorkoutPlan[],
+  history: WorkoutSession[],
+): AppBackupPayload {
+  return {
+    version: BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    plans,
+    history,
+  }
+}
+
+function isValidExercise(item: unknown): boolean {
+  if (!item || typeof item !== 'object') return false
+  const ex = item as Record<string, unknown>
+  return (
+    typeof ex.id === 'string' &&
+    typeof ex.name === 'string' &&
+    typeof ex.sets === 'number' &&
+    typeof ex.targetReps === 'string' &&
+    typeof ex.restSeconds === 'number'
+  )
+}
+
+function isValidPlan(item: unknown): item is WorkoutPlan {
+  if (!item || typeof item !== 'object') return false
+  const plan = item as Record<string, unknown>
+  return (
+    typeof plan.id === 'string' &&
+    typeof plan.name === 'string' &&
+    Array.isArray(plan.exercises) &&
+    plan.exercises.every(isValidExercise)
+  )
+}
+
+function isValidSession(item: unknown): item is WorkoutSession {
+  if (!item || typeof item !== 'object') return false
+  const session = item as Record<string, unknown>
+  return (
+    typeof session.id === 'string' &&
+    typeof session.planId === 'string' &&
+    typeof session.planName === 'string' &&
+    typeof session.completedAt === 'number' &&
+    Array.isArray(session.exercises)
+  )
+}
+
+export function validateAndParseBackup(jsonText: string): AppBackupPayload {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(jsonText)
+  } catch {
+    throw new Error('Il file selezionato non contiene JSON valido.')
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Struttura del backup non valida.')
+  }
+
+  const obj = parsed as Record<string, unknown>
+
+  if (!Array.isArray(obj.plans) || !obj.plans.every(isValidPlan)) {
+    throw new Error('Le schede nel file di backup non sono valide.')
+  }
+
+  if (!Array.isArray(obj.history) || !obj.history.every(isValidSession)) {
+    throw new Error('Lo storico allenamenti nel file di backup non è valido.')
+  }
+
+  const normalizedPlans: WorkoutPlan[] = obj.plans.map((plan) => ({
+    id: plan.id,
+    name: plan.name,
+    subtitle: typeof plan.subtitle === 'string' ? plan.subtitle : '',
+    createdAt:
+      typeof plan.createdAt === 'string' ? plan.createdAt : new Date().toISOString(),
+    updatedAt:
+      typeof plan.updatedAt === 'string' ? plan.updatedAt : new Date().toISOString(),
+    exercises: plan.exercises.map((ex) => ({
+      id: ex.id,
+      name: ex.name,
+      sets: Math.max(1, Math.round(ex.sets)),
+      targetReps: ex.targetReps || '10',
+      restSeconds: Math.max(10, Math.round(ex.restSeconds)),
+      defaultWeight: typeof ex.defaultWeight === 'number' ? ex.defaultWeight : 20,
+      weightStep: typeof ex.weightStep === 'number' && ex.weightStep > 0 ? ex.weightStep : 2.5,
+      notes: typeof ex.notes === 'string' ? ex.notes : '',
+    })),
+  }))
+
+  return {
+    version: typeof obj.version === 'number' ? obj.version : BACKUP_VERSION,
+    exportedAt:
+      typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
+    plans: normalizedPlans,
+    history: obj.history,
+  }
+}
+
+export function loadActiveWorkout(): ActiveWorkout | null {
+  return readStorage<ActiveWorkout | null>(STORAGE_KEYS.ACTIVE_WORKOUT, null)
+}
+
+export function loadRestTimer(): RestTimerState | null {
+  return readStorage<RestTimerState | null>(STORAGE_KEYS.REST_TIMER, null)
+}
