@@ -7,6 +7,9 @@ import {
   Smartphone,
   Sun,
   Upload,
+  Vibrate,
+  Volume2,
+  VolumeX,
   AlertCircle,
 } from 'lucide-react'
 import type { AppBackupPayload } from '../../types/workout'
@@ -19,6 +22,11 @@ interface BackupViewProps {
   wakeLockEnabled: boolean
   wakeLockActive: boolean
   onToggleWakeLock: () => void
+  soundEnabled: boolean
+  hapticsEnabled: boolean
+  vibrationSupported: boolean
+  onToggleSound: () => void
+  onToggleHaptics: () => void
   onExportBackup: () => AppBackupPayload
   onImportBackup: (jsonText: string) => AppBackupPayload
   onResetDefaults: (clearHistory: boolean) => void
@@ -31,6 +39,11 @@ export function BackupView({
   wakeLockEnabled,
   wakeLockActive,
   onToggleWakeLock,
+  soundEnabled,
+  hapticsEnabled,
+  vibrationSupported,
+  onToggleSound,
+  onToggleHaptics,
   onExportBackup,
   onImportBackup,
   onResetDefaults,
@@ -189,6 +202,70 @@ export function BackupView({
           <Upload className="h-4 w-4" />
           Importa backup (.json)
         </button>
+      </section>
+
+      {/* Feedback Audio & Vibrazione */}
+      <section className="space-y-3 rounded-[var(--theme-radius-lg)] border border-border-default bg-surface p-4">
+        <div className="flex items-center gap-2">
+          <Volume2 className="h-4 w-4 text-accent" />
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-text-secondary">
+            Feedback Tasti
+          </h2>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-[var(--theme-radius-md)] bg-elevated p-3">
+          <div>
+            <p className="flex items-center gap-1.5 text-sm font-semibold text-text-primary">
+              {soundEnabled ? (
+                <Volume2 className="h-4 w-4 text-accent" />
+              ) : (
+                <VolumeX className="h-4 w-4 text-text-muted" />
+              )}
+              Feedback sonoro
+            </p>
+            <p className="mt-0.5 text-xs text-text-secondary">
+              Riproduce un click o tono su ogni tasto premuto.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onToggleSound}
+            aria-pressed={soundEnabled}
+            className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${
+              soundEnabled
+                ? 'bg-accent text-text-on-accent'
+                : 'bg-interactive text-text-secondary'
+            }`}
+          >
+            {soundEnabled ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-[var(--theme-radius-md)] bg-elevated p-3">
+          <div>
+            <p className="flex items-center gap-1.5 text-sm font-semibold text-text-primary">
+              <Vibrate className="h-4 w-4 text-accent" />
+              Vibrazione tasti
+            </p>
+            <p className="mt-0.5 text-xs text-text-secondary">
+              {vibrationSupported
+                ? 'Vibrazione breve alla pressione di ogni tasto.'
+                : 'Dispositivo/browser senza API vibrazione web (su iOS usa il feedback sonoro).'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onToggleHaptics}
+            aria-pressed={hapticsEnabled}
+            className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${
+              hapticsEnabled
+                ? 'bg-accent text-text-on-accent'
+                : 'bg-interactive text-text-secondary'
+            }`}
+          >
+            {hapticsEnabled ? 'ON' : 'OFF'}
+          </button>
+        </div>
       </section>
 
       {/* iPhone PWA & Wake Lock */}

@@ -132,6 +132,7 @@ export function RestTimerBar({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              data-feedback="step"
               onClick={() => onAdjust(-15)}
               className="min-h-10 rounded-[var(--theme-radius-sm)] bg-interactive px-2.5 text-xs font-semibold text-text-primary active:scale-95"
             >
@@ -139,6 +140,7 @@ export function RestTimerBar({
             </button>
             <button
               type="button"
+              data-feedback="step"
               onClick={() => onAdjust(15)}
               className="min-h-10 rounded-[var(--theme-radius-sm)] bg-interactive px-2.5 text-xs font-semibold text-text-primary active:scale-95"
             >
@@ -158,6 +160,7 @@ export function RestTimerBar({
             </button>
             <button
               type="button"
+              data-feedback="danger"
               onClick={onStop}
               aria-label="Annulla timer"
               className="flex h-10 w-10 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-secondary hover:text-danger active:scale-95"

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CheckCircle2, Dumbbell } from 'lucide-react'
+import { CheckCircle2, Dumbbell, Volume2, VolumeX } from 'lucide-react'
 import { BackupView } from './components/backup/BackupView'
 import { HomeView } from './components/home/HomeView'
 import { MobileShell } from './components/layout/MobileShell'
@@ -7,10 +7,11 @@ import { ManagePlansView } from './components/manage/ManagePlansView'
 import { RestTimerBar } from './components/workout/RestTimerBar'
 import { WorkoutView } from './components/workout/WorkoutView'
 import { useRestTimer } from './hooks/useRestTimer'
+import { useTapFeedback } from './hooks/useTapFeedback'
 import { useWakeLock } from './hooks/useWakeLock'
 import { useWorkoutStore } from './hooks/useWorkoutStore'
 import type { AppTab } from './types/workout'
-import { triggerHaptic, unlockAudio } from './utils/audio'
+import { unlockAudio } from './utils/audio'
 
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('home')
@@ -19,6 +20,7 @@ export function App() {
   const store = useWorkoutStore()
   const restTimer = useRestTimer()
   const wakeLock = useWakeLock()
+  const feedback = useTapFeedback()
 
   const handleStartPlan = (planId: string) => {
     unlockAudio()
@@ -29,15 +31,47 @@ export function App() {
     }
   }
 
-  const handleToggleSetCompleted = (exerciseIndex: number, setIndex: number) => {
+  const handleCompleteNextSet = (
+    exerciseIndex: number,
+  ): { isExerciseNowCompleted: boolean } | null => {
     unlockAudio()
-    const result = store.toggleSetCompleted(exerciseIndex, setIndex)
-    if (!result) return
+    const workoutBefore = store.activeWorkout
+    const result = store.completeNextSet(exerciseIndex)
+    if (!result || !workoutBefore) return null
 
-    if (result.completedNow) {
-      triggerHaptic(25)
-      restTimer.start(result.restSeconds, result.exerciseName)
+    let nextExerciseName: string | null = null
+    if (result.isExerciseNowCompleted) {
+      for (let i = exerciseIndex + 1; i < workoutBefore.exercises.length; i++) {
+        if (workoutBefore.exercises[i].sets.some((s) => !s.completed)) {
+          nextExerciseName = workoutBefore.exercises[i].exerciseName
+          break
+        }
+      }
+      if (!nextExerciseName) {
+        for (let i = 0; i < exerciseIndex; i++) {
+          if (workoutBefore.exercises[i].sets.some((s) => !s.completed)) {
+            nextExerciseName = workoutBefore.exercises[i].exerciseName
+            break
+          }
+        }
+      }
     }
+
+    const allWorkoutCompleted =
+      result.isExerciseNowCompleted && nextExerciseName === null
+
+    if (allWorkoutCompleted) {
+      restTimer.stop()
+    } else if (result.isExerciseNowCompleted && nextExerciseName) {
+      restTimer.start(result.restSeconds, `Prossimo: ${nextExerciseName}`)
+    } else {
+      restTimer.start(
+        result.restSeconds,
+        `${result.exerciseName} · Serie ${result.completedSetNumber + 1}/${result.totalSets}`,
+      )
+    }
+
+    return { isExerciseNowCompleted: result.isExerciseNowCompleted }
   }
 
   const handleFinishWorkout = () => {
@@ -104,11 +138,34 @@ export function App() {
       headerTitle={headerMeta.title}
       headerSubtitle={headerMeta.subtitle}
       headerRight={
-        activeTab === 'home' ? (
-          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-accent-soft text-accent">
-            <Dumbbell className="h-4 w-4" />
-          </div>
-        ) : null
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={feedback.toggleSound}
+            aria-label={
+              feedback.soundEnabled
+                ? 'Disattiva suono tasti'
+                : 'Attiva suono tasti'
+            }
+            aria-pressed={feedback.soundEnabled}
+            className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors active:scale-95 ${
+              feedback.soundEnabled
+                ? 'border-accent-border bg-accent-soft text-accent'
+                : 'border-border-default bg-interactive text-text-muted'
+            }`}
+          >
+            {feedback.soundEnabled ? (
+              <Volume2 className="h-4 w-4" />
+            ) : (
+              <VolumeX className="h-4 w-4" />
+            )}
+          </button>
+          {activeTab === 'home' ? (
+            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-accent-soft text-accent">
+              <Dumbbell className="h-4 w-4" />
+            </div>
+          ) : null}
+        </div>
       }
       floatingBottom={
         showRestTimerBar ? (
@@ -161,7 +218,8 @@ export function App() {
           onToggleWakeLock={wakeLock.toggle}
           onStartPlan={handleStartPlan}
           onUpdateSet={store.updateSetValues}
-          onToggleSetCompleted={handleToggleSetCompleted}
+          onCompleteNextSet={handleCompleteNextSet}
+          onUndoLastSet={store.undoLastSet}
           onAddSet={store.addSetToActiveExercise}
           onRemoveSet={store.removeSetFromActiveExercise}
           onFinishWorkout={handleFinishWorkout}
@@ -191,6 +249,11 @@ export function App() {
           wakeLockEnabled={wakeLock.isEnabled}
           wakeLockActive={wakeLock.isActive}
           onToggleWakeLock={wakeLock.toggle}
+          soundEnabled={feedback.soundEnabled}
+          hapticsEnabled={feedback.hapticsEnabled}
+          vibrationSupported={feedback.vibrationSupported}
+          onToggleSound={feedback.toggleSound}
+          onToggleHaptics={feedback.toggleHaptics}
           onExportBackup={store.exportBackup}
           onImportBackup={store.importBackupFromJson}
           onResetDefaults={store.resetDefaultPlans}

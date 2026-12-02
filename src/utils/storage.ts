@@ -12,6 +12,7 @@ export const STORAGE_KEYS = {
   ACTIVE_WORKOUT: 'gymtrack.v1.activeWorkout',
   REST_TIMER: 'gymtrack.v1.restTimer',
   WAKE_LOCK_PREF: 'gymtrack.v1.wakeLockEnabled',
+  FEEDBACK_PREFS: 'gymtrack.v1.feedbackPrefs',
 } as const
 
 export const BACKUP_VERSION = 1

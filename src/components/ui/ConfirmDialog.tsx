@@ -67,6 +67,7 @@ export function ConfirmDialog({
           </button>
           <button
             type="button"
+            data-feedback={variant === 'danger' ? 'danger' : 'success'}
             onClick={onConfirm}
             className={`min-h-12 rounded-[var(--theme-radius-md)] px-4 py-3 text-sm font-semibold active:scale-[0.98] ${confirmClasses}`}
           >

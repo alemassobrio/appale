@@ -1,10 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Dumbbell, Play, Sun, SunDim, Trash2 } from 'lucide-react'
 import type { ActiveWorkout, WorkoutPlan } from '../../types/workout'
 import { formatDurationMinutes } from '../../utils/date'
 import { getWorkoutProgress, type LastExerciseRecord } from '../../utils/workoutHelpers'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { ExerciseCard } from './ExerciseCard'
+
+interface CompleteSetOutcome {
+  isExerciseNowCompleted: boolean
+}
 
 interface WorkoutViewProps {
   activeWorkout: ActiveWorkout | null
@@ -24,11 +28,37 @@ interface WorkoutViewProps {
     weight: number,
     reps: number,
   ) => void
-  onToggleSetCompleted: (exerciseIndex: number, setIndex: number) => void
+  onCompleteNextSet: (exerciseIndex: number) => CompleteSetOutcome | null
+  onUndoLastSet: (exerciseIndex: number) => void
   onAddSet: (exerciseIndex: number) => void
   onRemoveSet: (exerciseIndex: number) => void
   onFinishWorkout: () => void
   onDiscardWorkout: () => void
+}
+
+function findFirstIncompleteIndex(workout: ActiveWorkout | null): number {
+  if (!workout) return 0
+  const idx = workout.exercises.findIndex((ex) =>
+    ex.sets.some((s) => !s.completed),
+  )
+  return idx >= 0 ? idx : 0
+}
+
+function findNextIncompleteIndex(
+  workout: ActiveWorkout,
+  justCompletedIndex: number,
+): number {
+  for (let i = justCompletedIndex + 1; i < workout.exercises.length; i++) {
+    if (workout.exercises[i].sets.some((s) => !s.completed)) {
+      return i
+    }
+  }
+  for (let i = 0; i < justCompletedIndex; i++) {
+    if (workout.exercises[i].sets.some((s) => !s.completed)) {
+      return i
+    }
+  }
+  return -1
 }
 
 export function WorkoutView({
@@ -41,7 +71,8 @@ export function WorkoutView({
   onToggleWakeLock,
   onStartPlan,
   onUpdateSet,
-  onToggleSetCompleted,
+  onCompleteNextSet,
+  onUndoLastSet,
   onAddSet,
   onRemoveSet,
   onFinishWorkout,
@@ -50,6 +81,21 @@ export function WorkoutView({
   const [nowTick, setNowTick] = useState(() => Date.now())
   const [confirmFinishOpen, setConfirmFinishOpen] = useState(false)
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
+  const [selection, setSelection] = useState<{
+    sessionId: string
+    index: number
+  } | null>(null)
+
+  const cardRefs = useRef<Array<HTMLElement | null>>([])
+  const sessionId = activeWorkout?.sessionId ?? null
+
+  const activeExerciseIndex =
+    sessionId && selection && selection.sessionId === sessionId
+      ? Math.min(
+          selection.index,
+          Math.max(0, (activeWorkout?.exercises.length ?? 1) - 1),
+        )
+      : findFirstIncompleteIndex(activeWorkout)
 
   useEffect(() => {
     if (!activeWorkout) return
@@ -102,6 +148,26 @@ export function WorkoutView({
     progress.totalSets > 0
       ? Math.round((progress.completedSets / progress.totalSets) * 100)
       : 0
+  const allExercisesDone =
+    progress.totalSets > 0 && progress.completedSets === progress.totalSets
+
+  const handleCompleteSet = (exerciseIndex: number) => {
+    const outcome = onCompleteNextSet(exerciseIndex)
+    if (!outcome) return
+
+    if (outcome.isExerciseNowCompleted) {
+      const nextIdx = findNextIncompleteIndex(activeWorkout, exerciseIndex)
+      if (nextIdx !== -1) {
+        setSelection({ sessionId: activeWorkout.sessionId, index: nextIdx })
+        window.requestAnimationFrame(() => {
+          cardRefs.current[nextIdx]?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'center',
+          })
+        })
+      }
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -165,29 +231,56 @@ export function WorkoutView({
         </div>
       </div>
 
-      {/* Exercise Cards */}
-      <div className="space-y-3.5">
+      {/* Single-Box Exercise Cards */}
+      <div className="space-y-3">
         {activeWorkout.exercises.map((exercise, exIndex) => (
           <ExerciseCard
             key={`${exercise.exerciseId}-${exIndex}`}
             exercise={exercise}
             exerciseIndex={exIndex}
+            isActive={exIndex === activeExerciseIndex}
+            cardRef={(el) => {
+              cardRefs.current[exIndex] = el
+            }}
             lastRecord={getExerciseHistory(
               exercise.exerciseId,
               exercise.exerciseName,
             )}
+            onSelectExercise={(idx) => {
+              setSelection({ sessionId: activeWorkout.sessionId, index: idx })
+              window.requestAnimationFrame(() => {
+                cardRefs.current[idx]?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'nearest',
+                })
+              })
+            }}
             onUpdateSet={onUpdateSet}
-            onToggleSetCompleted={onToggleSetCompleted}
+            onCompleteNextSet={handleCompleteSet}
+            onUndoLastSet={onUndoLastSet}
             onAddSet={onAddSet}
             onRemoveSet={onRemoveSet}
           />
         ))}
       </div>
 
+      {/* All Completed Banner */}
+      {allExercisesDone ? (
+        <div className="rounded-[var(--theme-radius-lg)] border border-accent-border bg-accent-soft p-3.5 text-center">
+          <p className="text-sm font-bold text-accent">
+            Scheda completata! Ottimo lavoro.
+          </p>
+          <p className="mt-0.5 text-xs text-text-secondary">
+            Premi qui sotto per salvare la sessione nello storico.
+          </p>
+        </div>
+      ) : null}
+
       {/* Bottom Workout Completion Controls */}
       <div className="space-y-2.5 pt-2">
         <button
           type="button"
+          data-feedback="success"
           onClick={() => setConfirmFinishOpen(true)}
           className="flex min-h-14 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-lg)] bg-accent px-5 py-3.5 text-base font-bold text-text-on-accent shadow-sm active:scale-[0.99]"
         >
@@ -197,6 +290,7 @@ export function WorkoutView({
 
         <button
           type="button"
+          data-feedback="danger"
           onClick={() => setConfirmDiscardOpen(true)}
           className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-[var(--theme-radius-md)] border border-border-subtle bg-surface px-4 py-2.5 text-xs font-semibold text-text-muted hover:border-danger hover:text-danger active:scale-[0.99]"
         >
@@ -211,7 +305,7 @@ export function WorkoutView({
         description={
           progress.completedSets > 0
             ? `Verranno salvate ${progress.completedSets} serie completate (${Math.round(progress.totalVolumeKg).toLocaleString('it-IT')} kg totali) nello storico.`
-            : 'Non hai ancora spuntato nessuna serie completata. Se confermi, la sessione verrà chiusa senza essere salvata.'
+            : 'Non hai ancora completato nessuna serie. Se confermi, la sessione verrà chiusa senza essere salvata.'
         }
         confirmLabel={
           progress.completedSets > 0 ? 'Salva e termina' : 'Chiudi sessione'

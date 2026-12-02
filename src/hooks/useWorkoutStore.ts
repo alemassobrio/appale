@@ -93,11 +93,27 @@ export function useWorkoutStore() {
           ...prev,
           exercises: prev.exercises.map((ex, eIdx) => {
             if (eIdx !== exerciseIndex) return ex
+            const targetSet = ex.sets[setIndex]
+            if (!targetSet) return ex
+
+            const oldWeight = targetSet.weight
+            const oldReps = targetSet.reps
+
             return {
               ...ex,
-              sets: ex.sets.map((s, sIdx) =>
-                sIdx === setIndex ? { ...s, weight: safeWeight, reps: safeReps } : s,
-              ),
+              sets: ex.sets.map((s, sIdx) => {
+                if (sIdx === setIndex) {
+                  return { ...s, weight: safeWeight, reps: safeReps }
+                }
+                if (sIdx > setIndex && !s.completed) {
+                  return {
+                    ...s,
+                    weight: s.weight === oldWeight ? safeWeight : s.weight,
+                    reps: s.reps === oldReps ? safeReps : s.reps,
+                  }
+                }
+                return s
+              }),
             }
           }),
         }
@@ -106,23 +122,32 @@ export function useWorkoutStore() {
     [],
   )
 
-  const toggleSetCompleted = useCallback(
+  const completeNextSet = useCallback(
     (
       exerciseIndex: number,
-      setIndex: number,
     ): {
-      completedNow: boolean
+      completedSetNumber: number
+      totalSets: number
+      isExerciseNowCompleted: boolean
       restSeconds: number
       exerciseName: string
     } | null => {
       if (!activeWorkout) return null
       const currentEx = activeWorkout.exercises[exerciseIndex]
-      const currentSet = currentEx?.sets[setIndex]
-      if (!currentEx || !currentSet) return null
+      if (!currentEx) return null
 
-      const nextCompleted = !currentSet.completed
+      const nextSetIndex = currentEx.sets.findIndex((s) => !s.completed)
+      if (nextSetIndex === -1) return null
+
+      const targetSet = currentEx.sets[nextSetIndex]
+      const completedAfter =
+        currentEx.sets.filter((s) => s.completed).length + 1
+      const isExerciseNowCompleted = completedAfter >= currentEx.sets.length
+
       const outcome = {
-        completedNow: nextCompleted,
+        completedSetNumber: targetSet.setNumber,
+        totalSets: currentEx.sets.length,
+        isExerciseNowCompleted,
         restSeconds: currentEx.restSeconds,
         exerciseName: currentEx.exerciseName,
       }
@@ -133,15 +158,13 @@ export function useWorkoutStore() {
           ...prev,
           exercises: prev.exercises.map((ex, eIdx) => {
             if (eIdx !== exerciseIndex) return ex
+            const idx = ex.sets.findIndex((s) => !s.completed)
+            if (idx === -1) return ex
             return {
               ...ex,
               sets: ex.sets.map((s, sIdx) =>
-                sIdx === setIndex
-                  ? {
-                      ...s,
-                      completed: nextCompleted,
-                      completedAt: nextCompleted ? Date.now() : undefined,
-                    }
+                sIdx === idx
+                  ? { ...s, completed: true, completedAt: Date.now() }
                   : s,
               ),
             }
@@ -153,6 +176,34 @@ export function useWorkoutStore() {
     },
     [activeWorkout],
   )
+
+  const undoLastSet = useCallback((exerciseIndex: number) => {
+    setActiveWorkout((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        exercises: prev.exercises.map((ex, eIdx) => {
+          if (eIdx !== exerciseIndex) return ex
+          let lastCompletedIdx = -1
+          for (let i = ex.sets.length - 1; i >= 0; i--) {
+            if (ex.sets[i].completed) {
+              lastCompletedIdx = i
+              break
+            }
+          }
+          if (lastCompletedIdx === -1) return ex
+          return {
+            ...ex,
+            sets: ex.sets.map((s, sIdx) =>
+              sIdx === lastCompletedIdx
+                ? { ...s, completed: false, completedAt: undefined }
+                : s,
+            ),
+          }
+        }),
+      }
+    })
+  }, [])
 
   const addSetToActiveExercise = useCallback((exerciseIndex: number) => {
     setActiveWorkout((prev) => {
@@ -186,9 +237,22 @@ export function useWorkoutStore() {
         ...prev,
         exercises: prev.exercises.map((ex, eIdx) => {
           if (eIdx !== exerciseIndex || ex.sets.length <= 1) return ex
+          let removeIdx = -1
+          for (let i = ex.sets.length - 1; i >= 0; i--) {
+            if (!ex.sets[i].completed) {
+              removeIdx = i
+              break
+            }
+          }
+          if (removeIdx === -1) {
+            removeIdx = ex.sets.length - 1
+          }
+          const nextSets = ex.sets
+            .filter((_, idx) => idx !== removeIdx)
+            .map((s, idx) => ({ ...s, setNumber: idx + 1 }))
           return {
             ...ex,
-            sets: ex.sets.slice(0, -1),
+            sets: nextSets,
           }
         }),
       }
@@ -373,7 +437,8 @@ export function useWorkoutStore() {
     getExerciseHistory,
     startWorkout,
     updateSetValues,
-    toggleSetCompleted,
+    completeNextSet,
+    undoLastSet,
     addSetToActiveExercise,
     removeSetFromActiveExercise,
     finishWorkout,
