@@ -1,8 +1,10 @@
 import { useCallback, useState } from 'react'
 import {
   CheckCircle2,
+  ChevronRight,
   Share2,
   SquareCheckBig,
+  Timer,
   Trash2,
   Volume2,
   VolumeX,
@@ -19,7 +21,8 @@ import { useRestTimer } from './hooks/useRestTimer'
 import { useTapFeedback } from './hooks/useTapFeedback'
 import { useWakeLock } from './hooks/useWakeLock'
 import { useWorkoutStore } from './hooks/useWorkoutStore'
-import type { AppTab } from './types/workout'
+import type { AppTab, TimedExerciseDisplay } from './types/workout'
+import { formatSeconds } from './utils/date'
 import { unlockAudio } from './utils/audio'
 import { createPlanSharePayload } from './utils/storage'
 
@@ -36,6 +39,9 @@ export function App() {
   const [confirmDeleteSelectedPlans, setConfirmDeleteSelectedPlans] =
     useState(false)
   const [siteShareOpen, setSiteShareOpen] = useState(false)
+  const [timedExerciseActive, setTimedExerciseActive] = useState(false)
+  const [timedExerciseDisplay, setTimedExerciseDisplay] =
+    useState<TimedExerciseDisplay | null>(null)
 
   const store = useWorkoutStore()
   const restTimer = useRestTimer()
@@ -44,6 +50,8 @@ export function App() {
 
   const handleStartPlan = (planId: string) => {
     unlockAudio()
+    setTimedExerciseActive(false)
+    setTimedExerciseDisplay(null)
     const started = store.startWorkout(planId)
     if (started) {
       restTimer.stop()
@@ -52,6 +60,9 @@ export function App() {
   }
 
   const handleSelectTab = (tab: AppTab) => {
+    if (tab === 'workout') {
+      unlockAudio()
+    }
     if (tab === 'home' && activeTab !== 'home') {
       setHomeEntryKey((key) => key + 1)
     }
@@ -64,6 +75,14 @@ export function App() {
     }
     setActiveTab(tab)
   }
+
+  const handleTimerDisplayChange = useCallback(
+    (display: TimedExerciseDisplay | null) => {
+      setTimedExerciseDisplay(display)
+      setTimedExerciseActive(display !== null)
+    },
+    [],
+  )
 
   const handleTogglePlanSelection = (planId: string) => {
     setSelectedPlanIds((current) =>
@@ -127,39 +146,64 @@ export function App() {
 
   const siteUrl = `${window.location.origin}${window.location.pathname}`
 
-  const handleCompleteNextSet = (
+  const completeSet = (
     exerciseIndex: number,
+    isTimedSet: boolean,
+    finishTimedExercise = false,
   ): { isExerciseNowCompleted: boolean } | null => {
-    unlockAudio()
+    if (!isTimedSet) unlockAudio()
     const workoutBefore = store.activeWorkout
-    const result = store.completeNextSet(exerciseIndex)
+    const result = finishTimedExercise
+      ? store.completeTimedExercise(exerciseIndex)
+      : store.completeNextSet(exerciseIndex)
     if (!result || !workoutBefore) return null
 
-    let nextExerciseName: string | null = null
+    let nextExercise: (typeof workoutBefore.exercises)[number] | null = null
     if (result.isExerciseNowCompleted) {
       for (let i = exerciseIndex + 1; i < workoutBefore.exercises.length; i++) {
         if (workoutBefore.exercises[i].sets.some((s) => !s.completed)) {
-          nextExerciseName = workoutBefore.exercises[i].exerciseName
+          nextExercise = workoutBefore.exercises[i]
           break
         }
       }
-      if (!nextExerciseName) {
+      if (!nextExercise) {
         for (let i = 0; i < exerciseIndex; i++) {
           if (workoutBefore.exercises[i].sets.some((s) => !s.completed)) {
-            nextExerciseName = workoutBefore.exercises[i].exerciseName
+            nextExercise = workoutBefore.exercises[i]
             break
           }
         }
       }
     }
 
+    const timerIntervalFinished = isTimedSet && !finishTimedExercise
     const allWorkoutCompleted =
-      result.isExerciseNowCompleted && nextExerciseName === null
+      result.isExerciseNowCompleted && nextExercise === null
 
-    if (allWorkoutCompleted) {
+    if (result.isExerciseNowCompleted) {
+      if (timerIntervalFinished) {
+        setTimedExerciseActive(true)
+      } else {
+        const nextIsTimed = nextExercise?.mode === 'timed'
+        setTimedExerciseActive(nextIsTimed)
+        setTimedExerciseDisplay(null)
+      }
+    } else if (isTimedSet) {
+      setTimedExerciseActive(true)
+    }
+
+    if (timerIntervalFinished) {
       restTimer.stop()
-    } else if (result.isExerciseNowCompleted && nextExerciseName) {
-      restTimer.start(result.restSeconds, `Prossimo: ${nextExerciseName}`)
+    } else if (allWorkoutCompleted) {
+      restTimer.stop()
+    } else if (result.isExerciseNowCompleted && nextExercise) {
+      if (nextExercise.mode === 'timed') {
+        restTimer.stop()
+      } else {
+        restTimer.start(result.restSeconds, `Prossimo: ${nextExercise.exerciseName}`)
+      }
+    } else if (isTimedSet) {
+      restTimer.stop()
     } else {
       restTimer.start(
         result.restSeconds,
@@ -170,9 +214,32 @@ export function App() {
     return { isExerciseNowCompleted: result.isExerciseNowCompleted }
   }
 
+  const handleCompleteNextSet = (exerciseIndex: number) =>
+    completeSet(exerciseIndex, false)
+
+  const handleCompleteTimedSet = (exerciseIndex: number) =>
+    completeSet(exerciseIndex, true)
+
+  const handleFinishTimedExercise = (exerciseIndex: number) =>
+    completeSet(exerciseIndex, true, true)
+
+  const handleTimedExerciseStart = () => {
+    setTimedExerciseActive(true)
+    restTimer.stop()
+  }
+
+  const handleRestoreTimedExercise = (exerciseIndex: number) => {
+    store.resetTimedExercise(exerciseIndex)
+    restTimer.stop()
+    setTimedExerciseDisplay(null)
+    setTimedExerciseActive(true)
+  }
+
   const handleFinishWorkout = () => {
     const saved = store.finishWorkout()
     restTimer.stop()
+    setTimedExerciseActive(false)
+    setTimedExerciseDisplay(null)
     handleSelectTab('home')
 
     if (saved) {
@@ -188,6 +255,8 @@ export function App() {
   const handleDiscardWorkout = () => {
     store.discardWorkout()
     restTimer.stop()
+    setTimedExerciseActive(false)
+    setTimedExerciseDisplay(null)
     handleSelectTab('home')
   }
 
@@ -222,9 +291,15 @@ export function App() {
 
   const headerMeta = getHeaderMeta()
   const showRestTimerBar =
-    (activeTab === 'workout' && store.activeWorkout !== null) ||
+    (activeTab === 'workout' &&
+      store.activeWorkout !== null &&
+      !timedExerciseActive) ||
     restTimer.isActive ||
     restTimer.justFinished
+  const showTimedExerciseBar =
+    activeTab !== 'workout' &&
+    store.activeWorkout !== null &&
+    timedExerciseDisplay !== null
 
   return (
     <MobileShell
@@ -299,8 +374,44 @@ export function App() {
       }
       floatingBottom={
         showRestTimerBar ||
+        showTimedExerciseBar ||
         (activeTab === 'manage' && planSelectionMode) ? (
           <div className="space-y-2">
+            {showTimedExerciseBar && timedExerciseDisplay ? (
+              <button
+                type="button"
+                onClick={() => handleSelectTab('workout')}
+                className="flex min-h-16 w-full items-center justify-between gap-3 rounded-[var(--theme-radius-lg)] border border-accent-border bg-surface px-4 py-3 text-left shadow-[var(--theme-shadow-floating)] active:scale-[0.99]"
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Timer className="h-5 w-5 shrink-0 text-accent" />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-bold text-text-primary">
+                      {timedExerciseDisplay.exerciseName}
+                    </span>
+                    <span className="block text-xs text-text-secondary">
+                      {timedExerciseDisplay.isCompleted
+                        ? 'ESERCIZIO COMPLETATO!'
+                        : timedExerciseDisplay.isPaused
+                          ? 'Timer in pausa · Apri Live'
+                          : 'Timer in corso · Apri Live'}
+                    </span>
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <span
+                    className={`text-xl font-bold tabular-nums ${
+                      timedExerciseDisplay.phase === 'change'
+                        ? 'text-danger'
+                        : 'text-accent'
+                    }`}
+                  >
+                    {formatSeconds(timedExerciseDisplay.remainingSeconds)}
+                  </span>
+                  <ChevronRight className="h-4 w-4 text-text-muted" />
+                </span>
+              </button>
+            ) : null}
             {showRestTimerBar ? (
               <RestTimerBar
                 isActive={restTimer.isActive}
@@ -375,8 +486,12 @@ export function App() {
         </div>
       ) : null}
 
-      {activeTab === 'workout' ? (
-        <div className="live-entry__content">
+      {activeTab === 'workout' || store.activeWorkout ? (
+        <div
+          className={
+            activeTab === 'workout' ? 'live-entry__content' : 'hidden'
+          }
+        >
           <WorkoutView
             activeWorkout={store.activeWorkout}
             plans={store.plans}
@@ -388,6 +503,11 @@ export function App() {
             onStartPlan={handleStartPlan}
             onUpdateSet={store.updateSetValues}
             onCompleteNextSet={handleCompleteNextSet}
+            onCompleteTimedSet={handleCompleteTimedSet}
+            onFinishTimedExercise={handleFinishTimedExercise}
+            onRestoreTimedExercise={handleRestoreTimedExercise}
+            onTimedExerciseStart={handleTimedExerciseStart}
+            onTimerDisplayChange={handleTimerDisplayChange}
             onUndoLastSet={store.undoLastSet}
             onAddSet={store.addSetToActiveExercise}
             onRemoveSet={store.removeSetFromActiveExercise}

@@ -186,6 +186,79 @@ export function useWorkoutStore() {
     [activeWorkout],
   )
 
+  const completeTimedExercise = useCallback(
+    (
+      exerciseIndex: number,
+    ): {
+      completedSetNumber: number
+      totalSets: number
+      isExerciseNowCompleted: boolean
+      restSeconds: number
+      exerciseName: string
+    } | null => {
+      if (!activeWorkout) return null
+      const currentExercise = activeWorkout.exercises[exerciseIndex]
+      if (
+        !currentExercise ||
+        currentExercise.mode !== 'timed'
+      ) {
+        return null
+      }
+
+      if (currentExercise.sets.some((set) => !set.completed)) {
+        const completedAt = Date.now()
+        setActiveWorkout((prev) => {
+          if (!prev) return prev
+          return {
+            ...prev,
+            exercises: prev.exercises.map((exercise, index) =>
+              index === exerciseIndex
+                ? {
+                    ...exercise,
+                    sets: exercise.sets.map((set) =>
+                      set.completed
+                        ? set
+                        : { ...set, completed: true, completedAt },
+                    ),
+                  }
+                : exercise,
+            ),
+          }
+        })
+      }
+
+      return {
+        completedSetNumber: currentExercise.sets.length,
+        totalSets: currentExercise.sets.length,
+        isExerciseNowCompleted: true,
+        restSeconds: currentExercise.restSeconds,
+        exerciseName: currentExercise.exerciseName,
+      }
+    },
+    [activeWorkout],
+  )
+
+  const resetTimedExercise = useCallback((exerciseIndex: number) => {
+    setActiveWorkout((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        exercises: prev.exercises.map((exercise, index) =>
+          index === exerciseIndex && exercise.mode === 'timed'
+            ? {
+                ...exercise,
+                sets: exercise.sets.map((set) => ({
+                  ...set,
+                  completed: false,
+                  completedAt: undefined,
+                })),
+              }
+            : exercise,
+        ),
+      }
+    })
+  }, [])
+
   const undoLastSet = useCallback((exerciseIndex: number) => {
     setActiveWorkout((prev) => {
       if (!prev) return prev
@@ -500,6 +573,8 @@ export function useWorkoutStore() {
     startWorkout,
     updateSetValues,
     completeNextSet,
+    completeTimedExercise,
+    resetTimedExercise,
     undoLastSet,
     addSetToActiveExercise,
     removeSetFromActiveExercise,

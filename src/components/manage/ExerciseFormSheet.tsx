@@ -204,6 +204,7 @@ export function ExerciseFormSheet({
                     </label>
                     <input
                       type="text"
+                      inputMode="text"
                       value={targetReps}
                       onChange={(e) => setTargetReps(e.target.value)}
                       placeholder="8-10"

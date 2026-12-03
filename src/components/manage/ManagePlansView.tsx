@@ -657,7 +657,6 @@ function PlanNameDialog({
           </label>
           <input
             type="text"
-            autoFocus
             required
             value={name}
             onChange={(e) => onChangeName(e.target.value)}

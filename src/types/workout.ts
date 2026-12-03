@@ -33,10 +33,14 @@ export interface CompletedSetLog {
 export interface ExerciseSessionLog {
   exerciseId: string
   exerciseName: string
+  mode?: 'sets' | 'timed'
   targetReps: string
   restSeconds: number
   weightStep: number
   notes: string
+  timerSeconds?: number
+  repeatCount?: number
+  changeSeconds?: number
   sets: CompletedSetLog[]
 }
 
@@ -62,6 +66,15 @@ export interface ActiveWorkout {
   planName: string
   startedAt: number
   exercises: ExerciseSessionLog[]
+}
+
+export interface TimedExerciseDisplay {
+  exerciseId: string
+  exerciseName: string
+  phase: 'change' | 'timer'
+  remainingSeconds: number
+  isPaused: boolean
+  isCompleted: boolean
 }
 
 export interface RestTimerState {

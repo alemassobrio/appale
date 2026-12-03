@@ -79,8 +79,13 @@ export function buildActiveWorkoutFromPlan(
   const exercises: ExerciseSessionLog[] = plan.exercises.map((ex: Exercise) => {
     const last = getLastExerciseRecord(ex.id, ex.name, history)
     const fallbackReps = parseTargetRepsDefault(ex.targetReps)
+    const repeatCount = Math.max(
+      1,
+      Math.round(ex.repeatCount ?? ex.sets),
+    )
+    const setCount = ex.mode === 'timed' ? repeatCount : ex.sets
 
-    const sets: CompletedSetLog[] = Array.from({ length: ex.sets }, (_, index) => {
+    const sets: CompletedSetLog[] = Array.from({ length: setCount }, (_, index) => {
       const prevSet = last?.sets[index] ?? last?.sets[last.sets.length - 1]
       return {
         setNumber: index + 1,
@@ -93,10 +98,14 @@ export function buildActiveWorkoutFromPlan(
     return {
       exerciseId: ex.id,
       exerciseName: ex.name,
+      mode: ex.mode ?? 'sets',
       targetReps: ex.targetReps,
       restSeconds: ex.restSeconds,
       weightStep: ex.weightStep,
       notes: ex.notes,
+      timerSeconds: ex.timerSeconds ?? 30,
+      repeatCount,
+      changeSeconds: ex.changeSeconds ?? 0,
       sets,
     }
   })
@@ -124,7 +133,9 @@ export function getWorkoutProgress(workout: ActiveWorkout): {
       totalSets += 1
       if (set.completed) {
         completedSets += 1
-        totalVolumeKg += set.weight * set.reps
+        if (ex.mode !== 'timed') {
+          totalVolumeKg += set.weight * set.reps
+        }
       }
     }
   }

@@ -1,25 +1,50 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Check,
   CheckCircle2,
   ChevronRight,
   History,
   Minus,
+  Pause,
   Plus,
+  Play,
+  RotateCcw,
   StickyNote,
   Undo2,
 } from 'lucide-react'
-import type { ExerciseSessionLog } from '../../types/workout'
-import { formatShortDate } from '../../utils/date'
+import type {
+  ExerciseSessionLog,
+  TimedExerciseDisplay,
+} from '../../types/workout'
+import { formatSeconds, formatShortDate } from '../../utils/date'
 import { formatWeight, type LastExerciseRecord } from '../../utils/workoutHelpers'
+import { playTimerFinishedSound } from '../../utils/audio'
+
+type TimerPhase = 'change' | 'timer'
+
+interface TimerDisplay {
+  key: string
+  phase: TimerPhase
+  remainingSeconds: number
+  isPaused: boolean
+  isComplete: boolean
+  hasStarted: boolean
+}
+
+interface TimerSession extends TimerDisplay {
+  endsAt: number | null
+}
 
 interface ExerciseCardProps {
   exercise: ExerciseSessionLog
   exerciseIndex: number
   isActive: boolean
+  isFullScreenTimer?: boolean
+  canRestoreTimedExercise?: boolean
   cardRef?: (el: HTMLElement | null) => void
   lastRecord: LastExerciseRecord | null
   onSelectExercise: (exerciseIndex: number) => void
+  onTimedExerciseStart: () => void
   onUpdateSet: (
     exerciseIndex: number,
     setIndex: number,
@@ -27,6 +52,10 @@ interface ExerciseCardProps {
     reps: number,
   ) => void
   onCompleteNextSet: (exerciseIndex: number) => void
+  onCompleteTimedSet: (exerciseIndex: number) => void
+  onFinishTimedExercise: (exerciseIndex: number) => void
+  onRestoreTimedExercise: (exerciseIndex: number) => void
+  onTimerDisplayChange: (display: TimedExerciseDisplay | null) => void
   onUndoLastSet: (exerciseIndex: number) => void
   onAddSet: (exerciseIndex: number) => void
   onRemoveSet: (exerciseIndex: number) => void
@@ -36,11 +65,18 @@ export function ExerciseCard({
   exercise,
   exerciseIndex,
   isActive,
+  isFullScreenTimer = false,
+  canRestoreTimedExercise = false,
   cardRef,
   lastRecord,
   onSelectExercise,
+  onTimedExerciseStart,
   onUpdateSet,
   onCompleteNextSet,
+  onCompleteTimedSet,
+  onFinishTimedExercise,
+  onRestoreTimedExercise,
+  onTimerDisplayChange,
   onUndoLastSet,
   onAddSet,
   onRemoveSet,
@@ -50,6 +86,29 @@ export function ExerciseCard({
     field: 'weight' | 'reps'
     draft: string
   } | null>(null)
+  const [timerDisplay, setTimerDisplay] = useState<TimerDisplay>({
+    key: '',
+    phase: 'timer',
+    remainingSeconds: 0,
+    isPaused: true,
+    isComplete: false,
+    hasStarted: false,
+  })
+  const timerSessionRef = useRef<TimerSession | null>(null)
+  const timedExerciseStartRef = useRef(onTimedExerciseStart)
+  const timedSetCompleteRef = useRef(onCompleteTimedSet)
+  const timerDisplayChangeRef = useRef(onTimerDisplayChange)
+  const updateTimerSession = useCallback((session: TimerSession) => {
+    timerSessionRef.current = session
+    setTimerDisplay({
+      key: session.key,
+      phase: session.phase,
+      remainingSeconds: session.remainingSeconds,
+      isPaused: session.isPaused,
+      isComplete: session.isComplete,
+      hasStarted: session.hasStarted,
+    })
+  }, [])
 
   const totalSets = exercise.sets.length
   const completedCount = exercise.sets.filter((s) => s.completed).length
@@ -57,6 +116,145 @@ export function ExerciseCard({
   const nextSetIndex = exercise.sets.findIndex((s) => !s.completed)
   const activeSetIndex = nextSetIndex >= 0 ? nextSetIndex : Math.max(0, totalSets - 1)
   const currentSet = exercise.sets[activeSetIndex]
+  const isTimed = exercise.mode === 'timed'
+  const timerKey = currentSet
+    ? `${exercise.exerciseId}:${exerciseIndex}:${currentSet.setNumber}:${currentSet.completed ? 'complete' : 'active'}`
+    : ''
+
+  useEffect(() => {
+    timedExerciseStartRef.current = onTimedExerciseStart
+    timedSetCompleteRef.current = onCompleteTimedSet
+    timerDisplayChangeRef.current = onTimerDisplayChange
+  }, [onCompleteTimedSet, onTimedExerciseStart, onTimerDisplayChange])
+
+  useEffect(() => {
+    if (!isActive || !isTimed || allCompleted || !currentSet) return
+
+    const timerSeconds = Math.max(1, Math.round(exercise.timerSeconds ?? 30))
+    const changeSeconds = Math.max(0, Math.round(exercise.changeSeconds ?? 0))
+    const phase: TimerPhase = changeSeconds > 0 ? 'change' : 'timer'
+    const initialSeconds = phase === 'change' ? changeSeconds : timerSeconds
+    timerSessionRef.current = {
+      key: timerKey,
+      phase,
+      endsAt: null,
+      remainingSeconds: initialSeconds,
+      isPaused: true,
+      isComplete: false,
+      hasStarted: false,
+    }
+
+    timedExerciseStartRef.current()
+
+    const updateTimer = () => {
+      const current = timerSessionRef.current
+      if (
+        !current ||
+        current.key !== timerKey ||
+        current.isPaused ||
+        current.isComplete ||
+        current.endsAt === null
+      ) {
+        return
+      }
+
+      const remainingSeconds = Math.max(
+        0,
+        Math.ceil((current.endsAt - Date.now()) / 1000),
+      )
+
+      if (remainingSeconds !== current.remainingSeconds) {
+        updateTimerSession({ ...current, remainingSeconds })
+      }
+      if (remainingSeconds > 0) return
+      if (current.phase === 'change') {
+        updateTimerSession({
+          ...current,
+          key: timerKey,
+          phase: 'timer',
+          endsAt: Date.now() + timerSeconds * 1000,
+          remainingSeconds: timerSeconds,
+          isPaused: false,
+        })
+        return
+      }
+
+      updateTimerSession({
+        ...current,
+        endsAt: null,
+        remainingSeconds: 0,
+        isPaused: true,
+        isComplete: true,
+      })
+      timedSetCompleteRef.current(exerciseIndex)
+      playTimerFinishedSound()
+    }
+
+    updateTimer()
+    const intervalId = window.setInterval(updateTimer, 200)
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') updateTimer()
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      if (timerSessionRef.current?.key === timerKey) {
+        timerSessionRef.current = null
+      }
+    }
+  }, [
+    allCompleted,
+    currentSet,
+    exercise.changeSeconds,
+    exercise.timerSeconds,
+    exerciseIndex,
+    isActive,
+    isTimed,
+    timerKey,
+    updateTimerSession,
+  ])
+
+  const initialSeconds =
+    (exercise.changeSeconds ?? 0) > 0
+      ? exercise.changeSeconds ?? 0
+      : exercise.timerSeconds ?? 30
+  const displayedTimerPhase =
+    timerDisplay.key === timerKey
+      ? timerDisplay.phase
+      : (exercise.changeSeconds ?? 0) > 0
+        ? 'change'
+        : 'timer'
+  const displayedRemainingSeconds = allCompleted
+    ? 0
+    : timerDisplay.key === timerKey
+      ? timerDisplay.remainingSeconds
+      : initialSeconds
+  const displayedTimerPaused =
+    allCompleted || timerDisplay.key !== timerKey || timerDisplay.isPaused
+
+  useEffect(() => {
+    if (!isActive || !isTimed || !currentSet) return
+    timerDisplayChangeRef.current({
+      exerciseId: exercise.exerciseId,
+      exerciseName: exercise.exerciseName,
+      phase: displayedTimerPhase,
+      remainingSeconds: displayedRemainingSeconds,
+      isPaused: displayedTimerPaused,
+      isCompleted: allCompleted,
+    })
+  }, [
+    allCompleted,
+    currentSet,
+    displayedRemainingSeconds,
+    displayedTimerPaused,
+    displayedTimerPhase,
+    exercise.exerciseId,
+    exercise.exerciseName,
+    isActive,
+    isTimed,
+  ])
 
   if (!currentSet) return null
 
@@ -118,8 +316,10 @@ export function ExerciseCard({
               </div>
               <p className="mt-0.5 text-xs text-text-secondary tabular-nums">
                 {allCompleted
-                  ? `Completato · ${completedCount}/${totalSets} serie`
-                  : `${completedCount}/${totalSets} serie · ${formatWeight(currentSet.weight)} kg × ${currentSet.reps} rip · ${exercise.restSeconds}s rec`}
+                  ? `Completato · ${completedCount}/${totalSets} ${isTimed ? 'intervalli' : 'serie'}`
+                  : isTimed
+                    ? `${completedCount}/${totalSets} intervalli · ${exercise.timerSeconds ?? 30}s`
+                    : `${completedCount}/${totalSets} serie · ${formatWeight(currentSet.weight)} kg × ${currentSet.reps} rip · ${exercise.restSeconds}s rec`}
               </p>
             </div>
 
@@ -149,6 +349,184 @@ export function ExerciseCard({
             ))}
           </div>
         </button>
+      </section>
+    )
+  }
+
+  if (isTimed) {
+    const remainingSeconds = displayedRemainingSeconds
+    const timerPhase = displayedTimerPhase
+    const isTimerPaused = displayedTimerPaused
+
+    const toggleTimer = () => {
+      const current = timerSessionRef.current
+      if (!current || current.key !== timerKey || current.isComplete) return
+
+      if (current.isPaused) {
+        updateTimerSession({
+          ...current,
+          endsAt: Date.now() + current.remainingSeconds * 1000,
+          isPaused: false,
+          hasStarted: true,
+        })
+        return
+      }
+
+      if (current.endsAt === null) return
+      const remaining = Math.ceil((current.endsAt - Date.now()) / 1000)
+      if (remaining <= 0) return
+      updateTimerSession({
+        ...current,
+        endsAt: null,
+        remainingSeconds: remaining,
+        isPaused: true,
+      })
+    }
+
+    const addTimerSeconds = (seconds: number) => {
+      const current = timerSessionRef.current
+      if (!current || current.key !== timerKey || current.isComplete) return
+
+      const remaining =
+        current.isPaused || current.endsAt === null
+          ? current.remainingSeconds
+          : Math.max(0, Math.ceil((current.endsAt - Date.now()) / 1000))
+      const nextRemaining = remaining + seconds
+      updateTimerSession({
+        ...current,
+        endsAt: current.isPaused ? null : Date.now() + nextRemaining * 1000,
+        remainingSeconds: nextRemaining,
+      })
+    }
+
+    return (
+      <section
+        ref={cardRef}
+        className={`flex flex-col justify-between rounded-[var(--theme-radius-lg)] border border-accent-border bg-surface px-4 py-5 shadow-[var(--theme-shadow-card)] ring-1 ring-accent/20 ${
+          isFullScreenTimer
+            ? 'min-h-[calc(100dvh-10rem)]'
+            : 'min-h-44'
+        }`}
+      >
+        <div
+          role="progressbar"
+          aria-label={`Progresso intervalli ${exercise.exerciseName}`}
+          aria-valuemin={0}
+          aria-valuemax={totalSets}
+          aria-valuenow={completedCount}
+          className="flex w-full gap-1.5"
+        >
+          {exercise.sets.map((set, index) => {
+            const isCurrent = !set.completed && index === activeSetIndex
+            return (
+              <span
+                key={set.setNumber}
+                className={`h-1.5 flex-1 rounded-full transition-colors ${
+                  set.completed
+                    ? 'bg-accent'
+                    : isCurrent
+                      ? 'bg-accent/45 ring-1 ring-accent'
+                      : 'bg-interactive'
+                }`}
+              />
+            )
+          })}
+        </div>
+
+        <div className="flex flex-col items-center">
+          <h2 className="mb-2 text-center text-xl font-bold text-text-primary">
+            {exercise.exerciseName}
+          </h2>
+          {allCompleted ? (
+            <p className="mb-1 text-center text-sm font-bold uppercase tracking-wide text-accent">
+              ESERCIZIO COMPLETATO!
+            </p>
+          ) : null}
+          <div className="flex items-center justify-center gap-3">
+            <p
+              role="timer"
+              aria-live="off"
+              aria-label={`${exercise.exerciseName}: ${timerPhase === 'change' ? 'cambio' : 'timer'}, ${formatSeconds(remainingSeconds)}`}
+              className={`py-8 text-center text-7xl font-bold tracking-tight tabular-nums sm:text-8xl ${
+                timerPhase === 'change' ? 'text-danger' : 'text-accent'
+              }`}
+            >
+              {formatSeconds(remainingSeconds)}
+            </p>
+            {allCompleted && canRestoreTimedExercise ? (
+              <button
+                type="button"
+                onClick={() => onRestoreTimedExercise(exerciseIndex)}
+                className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-3 text-xs font-semibold text-text-primary active:scale-[0.98]"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Ripristina esercizio
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {!allCompleted ? (
+          <div className="mx-auto w-full max-w-sm space-y-3">
+            <button
+              type="button"
+              onClick={toggleTimer}
+              aria-label={
+                isTimerPaused
+                  ? timerDisplay.key === timerKey && timerDisplay.hasStarted
+                    ? 'Riprendi timer'
+                    : 'Avvia timer'
+                  : 'Metti in pausa timer'
+              }
+              className="flex min-h-14 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] bg-accent px-4 py-3 text-base font-bold text-text-on-accent shadow-sm active:scale-[0.98]"
+            >
+              {isTimerPaused ? (
+                <Play className="h-5 w-5" fill="currentColor" />
+              ) : (
+                <Pause className="h-5 w-5" fill="currentColor" />
+              )}
+              {isTimerPaused
+                ? timerDisplay.key === timerKey && timerDisplay.hasStarted
+                  ? 'Riprendi'
+                  : 'Avvia'
+                : 'Pausa'}
+            </button>
+
+            <div className="grid grid-cols-2 gap-3">
+              {[5, 10].map((seconds) => (
+                <button
+                  key={seconds}
+                  type="button"
+                  onClick={() => addTimerSeconds(seconds)}
+                  className="flex min-h-12 items-center justify-center gap-1.5 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-3 text-sm font-semibold text-text-primary active:scale-[0.98]"
+                >
+                  <Plus className="h-4 w-4" />
+                  {seconds} sec
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onFinishTimedExercise(exerciseIndex)}
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-4 py-2.5 text-sm font-semibold text-text-secondary active:scale-[0.98]"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Termina esercizio
+            </button>
+          </div>
+        ) : (
+          <div className="mx-auto w-full max-w-sm">
+            <button
+              type="button"
+              onClick={() => onFinishTimedExercise(exerciseIndex)}
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-4 py-2.5 text-sm font-semibold text-text-secondary active:scale-[0.98]"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Termina esercizio
+            </button>
+          </div>
+        )}
       </section>
     )
   }
@@ -321,7 +699,6 @@ export function ExerciseCard({
                     type="number"
                     inputMode="decimal"
                     step="0.5"
-                    autoFocus
                     value={editingField.draft}
                     onChange={(e) =>
                       setEditingField({
@@ -400,7 +777,6 @@ export function ExerciseCard({
                   <input
                     type="number"
                     inputMode="numeric"
-                    autoFocus
                     value={editingField.draft}
                     onChange={(e) =>
                       setEditingField({

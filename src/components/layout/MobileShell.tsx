@@ -85,7 +85,7 @@ export function MobileShell({
       </header>
 
       {/* Main Scrollable Area */}
-      <main className="flex-1 px-4 pt-4 pb-36">{children}</main>
+      <main className="relative z-0 flex-1 px-4 pt-4 pb-36">{children}</main>
 
       {/* Floating Zone (e.g. Rest Timer Bar above Bottom Nav) */}
       {floatingBottom ? (
@@ -97,7 +97,7 @@ export function MobileShell({
       {/* Bottom Tab Navigation (One-Handed Thumb Zone) */}
       <nav
         aria-label="Navigazione principale"
-        className="fixed inset-x-0 bottom-0 z-40 mx-auto w-full max-w-md border-t border-border-subtle bg-surface/95 backdrop-blur-md safe-bottom"
+        className="pointer-events-auto fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-md border-t border-border-subtle bg-surface/95 backdrop-blur-md safe-bottom"
       >
         <div className="grid h-[var(--theme-nav-height)] grid-cols-3 px-2">
           {navItems.map((item) => {

@@ -179,7 +179,11 @@ export function HomeView({
           <div className="space-y-3">
             {plans.map((plan) => {
               const lastDate = getPlanLastSessionDate(plan.id)
-              const totalSets = plan.exercises.reduce((acc, ex) => acc + ex.sets, 0)
+              const totalSets = plan.exercises.reduce(
+                (acc, ex) =>
+                  acc + (ex.mode === 'timed' ? ex.repeatCount ?? ex.sets : ex.sets),
+                0,
+              )
               const isCurrentActive = activeWorkout?.planId === plan.id
 
               return (
@@ -298,7 +302,10 @@ export function HomeView({
               const totalVolume = Math.round(
                 session.exercises.reduce(
                   (acc, ex) =>
-                    acc + ex.sets.reduce((sAcc, s) => sAcc + s.weight * s.reps, 0),
+                    acc +
+                    (ex.mode === 'timed'
+                      ? 0
+                      : ex.sets.reduce((sAcc, s) => sAcc + s.weight * s.reps, 0)),
                   0,
                 ),
               )
