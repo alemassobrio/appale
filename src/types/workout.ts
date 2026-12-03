@@ -1,12 +1,16 @@
 export interface Exercise {
   id: string
   name: string
+  mode?: 'sets' | 'timed'
   sets: number
   targetReps: string
   restSeconds: number
   defaultWeight: number
   weightStep: number
   notes: string
+  timerSeconds?: number
+  repeatCount?: number
+  changeSeconds?: number
 }
 
 export interface WorkoutPlan {

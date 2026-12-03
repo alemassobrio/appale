@@ -124,12 +124,21 @@ export function validateAndParseBackup(jsonText: string): AppBackupPayload {
     exercises: plan.exercises.map((ex) => ({
       id: ex.id,
       name: ex.name,
+      mode: ex.mode === 'timed' ? 'timed' : 'sets',
       sets: Math.max(1, Math.round(ex.sets)),
       targetReps: ex.targetReps || '10',
       restSeconds: Math.max(10, Math.round(ex.restSeconds)),
       defaultWeight: typeof ex.defaultWeight === 'number' ? ex.defaultWeight : 20,
       weightStep: typeof ex.weightStep === 'number' && ex.weightStep > 0 ? ex.weightStep : 2.5,
       notes: typeof ex.notes === 'string' ? ex.notes : '',
+      timerSeconds:
+        typeof ex.timerSeconds === 'number'
+          ? Math.max(1, Math.min(600, Math.round(ex.timerSeconds)))
+          : 30,
+      repeatCount:
+        typeof ex.repeatCount === 'number' ? Math.max(1, Math.round(ex.repeatCount)) : 3,
+      changeSeconds:
+        ex.changeSeconds === 5 || ex.changeSeconds === 10 ? ex.changeSeconds : 0,
     })),
   }))
 
