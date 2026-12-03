@@ -49,6 +49,13 @@ export interface WorkoutSession {
   exercises: ExerciseSessionLog[]
 }
 
+export interface PlanImportNotice {
+  id: string
+  importedCount: number
+  importedAt: number
+  planIds?: string[]
+}
+
 export interface ActiveWorkout {
   sessionId: string
   planId: string
@@ -71,6 +78,13 @@ export interface AppBackupPayload {
   exportedAt: string
   plans: WorkoutPlan[]
   history: WorkoutSession[]
+  planImportNotices?: PlanImportNotice[]
+}
+
+export interface WorkoutPlanSharePayload {
+  format: 'appale-plans'
+  version: 1
+  plans: WorkoutPlan[]
 }
 
 export type AppTab = 'home' | 'workout' | 'manage' | 'backup'

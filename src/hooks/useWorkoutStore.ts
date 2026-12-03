@@ -4,6 +4,7 @@ import type {
   ActiveWorkout,
   AppBackupPayload,
   Exercise,
+  PlanImportNotice,
   WorkoutPlan,
   WorkoutSession,
 } from '../types/workout'
@@ -14,6 +15,7 @@ import {
   removeStorage,
   STORAGE_KEYS,
   validateAndParseBackup,
+  validateAndParsePlanShare,
   writeStorage,
 } from '../utils/storage'
 import {
@@ -34,6 +36,9 @@ export function useWorkoutStore() {
   const [history, setHistory] = useState<WorkoutSession[]>(() =>
     readStorage<WorkoutSession[]>(STORAGE_KEYS.HISTORY, []),
   )
+  const [planImportNotices, setPlanImportNotices] = useState<PlanImportNotice[]>(
+    () => readStorage<PlanImportNotice[]>(STORAGE_KEYS.PLAN_IMPORT_NOTICES, []),
+  )
   const [activeWorkout, setActiveWorkout] = useState<ActiveWorkout | null>(() =>
     loadActiveWorkout(),
   )
@@ -45,6 +50,10 @@ export function useWorkoutStore() {
   useEffect(() => {
     writeStorage(STORAGE_KEYS.HISTORY, history)
   }, [history])
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.PLAN_IMPORT_NOTICES, planImportNotices)
+  }, [planImportNotices])
 
   useEffect(() => {
     if (activeWorkout) {
@@ -406,15 +415,39 @@ export function useWorkoutStore() {
 
   // --- Backup & Reset ---
   const exportBackup = useCallback((): AppBackupPayload => {
-    return createBackupPayload(plans, history)
-  }, [plans, history])
+    return createBackupPayload(plans, history, planImportNotices)
+  }, [plans, history, planImportNotices])
 
   const importBackupFromJson = useCallback((jsonText: string): AppBackupPayload => {
     const parsed = validateAndParseBackup(jsonText)
     setPlans(parsed.plans)
     setHistory(parsed.history)
+    setPlanImportNotices(parsed.planImportNotices ?? [])
     setActiveWorkout(null)
     return parsed
+  }, [])
+
+  const importSharedPlans = useCallback((jsonText: string): WorkoutPlan[] => {
+    const sharedPlans = validateAndParsePlanShare(jsonText)
+    const importedPlans = sharedPlans.map((plan) => ({
+      ...plan,
+      id: createId('plan'),
+      exercises: plan.exercises.map((exercise) => ({
+        ...exercise,
+        id: createId('ex'),
+      })),
+    }))
+    setPlans((prev) => [...prev, ...importedPlans])
+    setPlanImportNotices((prev) => [
+      {
+        id: createId('plan-import'),
+        importedCount: importedPlans.length,
+        importedAt: Date.now(),
+        planIds: importedPlans.map((plan) => plan.id),
+      },
+      ...prev,
+    ])
+    return importedPlans
   }, [])
 
   const deleteSession = useCallback((sessionId: string) => {
@@ -425,6 +458,7 @@ export function useWorkoutStore() {
     setPlans(cloneDefaultPlans())
     if (clearHistory) {
       setHistory([])
+      setPlanImportNotices([])
       setActiveWorkout(null)
     }
   }, [])
@@ -432,6 +466,7 @@ export function useWorkoutStore() {
   return {
     plans,
     history,
+    planImportNotices,
     activeWorkout,
     getPlanLastSessionDate,
     getExerciseHistory,
@@ -453,6 +488,7 @@ export function useWorkoutStore() {
     reorderExercise,
     exportBackup,
     importBackupFromJson,
+    importSharedPlans,
     deleteSession,
     resetDefaultPlans,
   }

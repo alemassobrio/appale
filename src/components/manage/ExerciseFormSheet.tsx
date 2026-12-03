@@ -152,9 +152,9 @@ export function ExerciseFormSheet({
 
             {mode === 'sets' ? (
               <>
-                <div className="grid grid-cols-[1fr_1.2fr] items-end gap-3">
+                <div className="grid grid-cols-2 items-start gap-3">
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                    <label className="mb-1.5 flex min-h-8 items-end text-xs font-semibold uppercase leading-4 tracking-wider text-text-secondary">
                       Serie
                     </label>
                     <div className="flex min-h-11 items-center justify-between rounded-[var(--theme-radius-md)] border border-border-default bg-elevated p-1">
@@ -186,7 +186,7 @@ export function ExerciseFormSheet({
                     <p className="mt-1 text-[11px] text-text-muted">Da 1 a 10</p>
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                    <label className="mb-1.5 flex min-h-8 items-end text-xs font-semibold uppercase leading-4 tracking-wider text-text-secondary">
                       Ripetizioni target
                     </label>
                     <input

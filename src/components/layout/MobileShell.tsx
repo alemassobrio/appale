@@ -1,6 +1,12 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { ChevronLeft, Database, Dumbbell, Home, SlidersHorizontal } from 'lucide-react'
+import {
+  ChevronLeft,
+  Dumbbell,
+  Home,
+  Settings,
+  SlidersHorizontal,
+} from 'lucide-react'
 import type { AppTab } from '../../types/workout'
 
 interface MobileShellProps {
@@ -21,7 +27,7 @@ const NAV_ITEMS: Array<{
   icon: typeof Dumbbell
 }> = [
   { id: 'manage', label: 'Schede', icon: SlidersHorizontal },
-  { id: 'backup', label: 'Backup', icon: Database },
+  { id: 'backup', label: 'Impostazioni', icon: Settings },
 ]
 
 export function MobileShell({

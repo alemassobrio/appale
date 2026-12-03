@@ -1,9 +1,17 @@
-import { useState } from 'react'
-import { CheckCircle2, Dumbbell, Volume2, VolumeX } from 'lucide-react'
+import { useCallback, useState } from 'react'
+import {
+  CheckCircle2,
+  Share2,
+  SquareCheckBig,
+  Trash2,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
 import { BackupView } from './components/backup/BackupView'
 import { HomeView } from './components/home/HomeView'
 import { MobileShell } from './components/layout/MobileShell'
 import { ManagePlansView } from './components/manage/ManagePlansView'
+import { ConfirmDialog } from './components/ui/ConfirmDialog'
 import { RestTimerBar } from './components/workout/RestTimerBar'
 import { WorkoutView } from './components/workout/WorkoutView'
 import { useRestTimer } from './hooks/useRestTimer'
@@ -12,11 +20,17 @@ import { useWakeLock } from './hooks/useWakeLock'
 import { useWorkoutStore } from './hooks/useWorkoutStore'
 import type { AppTab } from './types/workout'
 import { unlockAudio } from './utils/audio'
+import { createPlanSharePayload } from './utils/storage'
 
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('home')
   const [savedToast, setSavedToast] = useState<string | null>(null)
   const [homeEntryKey, setHomeEntryKey] = useState(0)
+  const [planSelectionMode, setPlanSelectionMode] = useState(false)
+  const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([])
+  const [highlightPlanIds, setHighlightPlanIds] = useState<string[]>([])
+  const [confirmDeleteSelectedPlans, setConfirmDeleteSelectedPlans] =
+    useState(false)
 
   const store = useWorkoutStore()
   const restTimer = useRestTimer()
@@ -36,7 +50,71 @@ export function App() {
     if (tab === 'home' && activeTab !== 'home') {
       setHomeEntryKey((key) => key + 1)
     }
+    if (tab !== 'manage') {
+      setPlanSelectionMode(false)
+      setSelectedPlanIds([])
+    }
     setActiveTab(tab)
+  }
+
+  const handleTogglePlanSelection = (planId: string) => {
+    setSelectedPlanIds((current) =>
+      current.includes(planId)
+        ? current.filter((id) => id !== planId)
+        : [...current, planId],
+    )
+  }
+
+  const handleOpenImportedPlans = (planIds: string[]) => {
+    const existingPlanIds = store.plans
+      .filter((plan) => planIds.includes(plan.id))
+      .map((plan) => plan.id)
+
+    setHighlightPlanIds(existingPlanIds)
+    handleSelectTab('manage')
+  }
+
+  const clearPlanHighlights = useCallback(() => {
+    setHighlightPlanIds([])
+  }, [])
+
+  const selectedPlans = store.plans.filter((plan) =>
+    selectedPlanIds.includes(plan.id),
+  )
+
+  const handleShareSelectedPlans = () => {
+    if (selectedPlans.length === 0) return
+
+    try {
+      const payload = createPlanSharePayload(selectedPlans)
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json',
+      })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `appale-schede-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.appendChild(anchor)
+      anchor.click()
+      document.body.removeChild(anchor)
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      const message =
+        selectedPlans.length === 1
+          ? 'Scheda esportata per la condivisione.'
+          : `${selectedPlans.length} schede esportate per la condivisione.`
+      setSavedToast(message)
+      window.setTimeout(() => {
+        setSavedToast((current) => (current === message ? null : current))
+      }, 3500)
+      setPlanSelectionMode(false)
+      setSelectedPlanIds([])
+    } catch (error) {
+      setSavedToast(
+        error instanceof Error
+          ? `Esportazione non riuscita: ${error.message}`
+          : 'Esportazione delle schede non riuscita.',
+      )
+    }
   }
 
   const handleCompleteNextSet = (
@@ -126,8 +204,8 @@ export function App() {
         }
       case 'backup':
         return {
-          title: 'Backup & iPhone',
-          subtitle: 'Offline-first · Esporta / Importa JSON',
+          title: 'Impostazioni',
+          subtitle: 'Backup, feedback e preferenze',
         }
     }
   }
@@ -148,6 +226,34 @@ export function App() {
       headerSubtitle={headerMeta.subtitle}
       headerRight={
         <div className="flex items-center gap-2">
+          {activeTab === 'manage' ? (
+            <button
+              type="button"
+              onClick={() => {
+                const nextMode = !planSelectionMode
+                setPlanSelectionMode(nextMode)
+                setSelectedPlanIds([])
+              }}
+              aria-label={
+                planSelectionMode
+                  ? 'Annulla selezione schede'
+                  : 'Seleziona schede da condividere'
+              }
+              aria-pressed={planSelectionMode}
+              title={
+                planSelectionMode
+                  ? 'Annulla selezione'
+                  : 'Seleziona schede'
+              }
+              className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors active:scale-95 ${
+                planSelectionMode
+                  ? 'border-accent-border bg-accent-soft text-accent'
+                  : 'border-border-default bg-interactive text-text-muted'
+              }`}
+            >
+              <SquareCheckBig className="h-4 w-4" />
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={feedback.toggleSound}
@@ -171,28 +277,57 @@ export function App() {
           </button>
           {activeTab === 'home' ? (
             <div className="flex h-9 w-9 items-center justify-center rounded-full bg-accent-soft text-accent">
-              <Dumbbell className="h-4 w-4" />
+              <Share2 className="h-4 w-4" />
             </div>
           ) : null}
         </div>
       }
       floatingBottom={
-        showRestTimerBar ? (
-          <RestTimerBar
-            isActive={restTimer.isActive}
-            isPaused={restTimer.isPaused}
-            remainingSeconds={restTimer.remainingSeconds}
-            progress={restTimer.progress}
-            label={restTimer.label}
-            justFinished={restTimer.justFinished}
-            onStartPreset={(sec) =>
-              restTimer.start(sec, restTimer.label ?? store.activeWorkout?.planName)
-            }
-            onAdjust={restTimer.adjust}
-            onTogglePause={restTimer.togglePause}
-            onStop={restTimer.stop}
-            onDismissFinished={restTimer.dismissFinished}
-          />
+        showRestTimerBar ||
+        (activeTab === 'manage' && planSelectionMode) ? (
+          <div className="space-y-2">
+            {showRestTimerBar ? (
+              <RestTimerBar
+                isActive={restTimer.isActive}
+                isPaused={restTimer.isPaused}
+                remainingSeconds={restTimer.remainingSeconds}
+                progress={restTimer.progress}
+                label={restTimer.label}
+                justFinished={restTimer.justFinished}
+                onStartPreset={(sec) =>
+                  restTimer.start(sec, restTimer.label ?? store.activeWorkout?.planName)
+                }
+                onAdjust={restTimer.adjust}
+                onTogglePause={restTimer.togglePause}
+                onStop={restTimer.stop}
+                onDismissFinished={restTimer.dismissFinished}
+              />
+            ) : null}
+            {activeTab === 'manage' && planSelectionMode ? (
+              <div className="grid grid-cols-[3.25rem_1fr] gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteSelectedPlans(true)}
+                  disabled={selectedPlans.length === 0}
+                  aria-label="Elimina schede selezionate"
+                  title="Elimina schede selezionate"
+                  className="flex min-h-12 items-center justify-center rounded-[var(--theme-radius-lg)] bg-danger text-white shadow-[var(--theme-shadow-floating)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShareSelectedPlans}
+                  disabled={selectedPlans.length === 0}
+                  className="flex min-h-12 items-center justify-center gap-2 rounded-[var(--theme-radius-lg)] bg-accent px-4 py-3 text-sm font-bold text-text-on-accent shadow-[var(--theme-shadow-floating)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Share2 className="h-4 w-4" />
+                  Condividi schede
+                  {selectedPlans.length > 0 ? ` (${selectedPlans.length})` : ''}
+                </button>
+              </div>
+            ) : null}
+          </div>
         ) : null
       }
     >
@@ -211,10 +346,12 @@ export function App() {
           <HomeView
             plans={store.plans}
             history={store.history}
+            planImportNotices={store.planImportNotices}
             activeWorkout={store.activeWorkout}
             getPlanLastSessionDate={store.getPlanLastSessionDate}
             onStartPlan={handleStartPlan}
             onResumeWorkout={() => setActiveTab('workout')}
+            onOpenImportedPlans={handleOpenImportedPlans}
             onDeleteSession={store.deleteSession}
             onOpenManage={() => setActiveTab('manage')}
           />
@@ -246,6 +383,16 @@ export function App() {
       {activeTab === 'manage' ? (
         <ManagePlansView
           plans={store.plans}
+          selectionMode={planSelectionMode}
+          selectedPlanIds={selectedPlanIds}
+          highlightPlanIds={highlightPlanIds}
+          onClearPlanHighlights={clearPlanHighlights}
+          onSelectionModeChange={(enabled) => {
+            setPlanSelectionMode(enabled)
+            if (!enabled) setSelectedPlanIds([])
+          }}
+          onTogglePlanSelection={handleTogglePlanSelection}
+          onImportSharedPlans={store.importSharedPlans}
           onAddPlan={store.addPlan}
           onUpdatePlan={store.updatePlan}
           onDeletePlan={store.deletePlan}
@@ -275,6 +422,22 @@ export function App() {
           onResetDefaults={store.resetDefaultPlans}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={confirmDeleteSelectedPlans}
+        title="Sicuro di voler eliminare le schede selezionate?"
+        description={`Verranno eliminate ${selectedPlans.length} schede. Lo storico degli allenamenti resterà invariato.`}
+        confirmLabel="Sì"
+        cancelLabel="No"
+        variant="danger"
+        onCancel={() => setConfirmDeleteSelectedPlans(false)}
+        onConfirm={() => {
+          selectedPlans.forEach((plan) => store.deletePlan(plan.id))
+          setConfirmDeleteSelectedPlans(false)
+          setPlanSelectionMode(false)
+          setSelectedPlanIds([])
+        }}
+      />
     </MobileShell>
   )
 }

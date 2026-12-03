@@ -180,11 +180,11 @@ export function BackupView({
 
         <button
           type="button"
-          onClick={handleDownloadBackup}
+          onClick={() => fileInputRef.current?.click()}
           className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] bg-accent px-4 py-3 text-sm font-bold text-text-on-accent active:scale-[0.99]"
         >
           <Download className="h-4 w-4" />
-          Esporta schede e storico (.json)
+          Importa backup (.json)
         </button>
 
         <input
@@ -196,11 +196,11 @@ export function BackupView({
         />
         <button
           type="button"
-          onClick={() => fileInputRef.current?.click()}
+          onClick={handleDownloadBackup}
           className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-4 py-3 text-sm font-semibold text-text-primary active:scale-[0.99]"
         >
           <Upload className="h-4 w-4" />
-          Importa backup (.json)
+          Esporta backup: schede e storico (.json)
         </button>
       </section>
 

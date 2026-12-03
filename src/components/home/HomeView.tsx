@@ -3,12 +3,18 @@ import {
   Calendar,
   ChevronRight,
   Clock,
+  Download,
   Dumbbell,
   Play,
   RotateCcw,
   Trash2,
 } from 'lucide-react'
-import type { ActiveWorkout, WorkoutPlan, WorkoutSession } from '../../types/workout'
+import type {
+  ActiveWorkout,
+  PlanImportNotice,
+  WorkoutPlan,
+  WorkoutSession,
+} from '../../types/workout'
 import { formatDurationMinutes, formatRelativeDate, formatShortDate } from '../../utils/date'
 import { getWorkoutProgress } from '../../utils/workoutHelpers'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -16,10 +22,12 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 interface HomeViewProps {
   plans: WorkoutPlan[]
   history: WorkoutSession[]
+  planImportNotices: PlanImportNotice[]
   activeWorkout: ActiveWorkout | null
   getPlanLastSessionDate: (planId: string) => number | null
   onStartPlan: (planId: string) => void
   onResumeWorkout: () => void
+  onOpenImportedPlans: (planIds: string[]) => void
   onDeleteSession: (sessionId: string) => void
   onOpenManage: () => void
 }
@@ -27,10 +35,12 @@ interface HomeViewProps {
 export function HomeView({
   plans,
   history,
+  planImportNotices,
   activeWorkout,
   getPlanLastSessionDate,
   onStartPlan,
   onResumeWorkout,
+  onOpenImportedPlans,
   onDeleteSession,
   onOpenManage,
 }: HomeViewProps) {
@@ -38,6 +48,22 @@ export function HomeView({
   const [pendingDeleteSessionId, setPendingDeleteSessionId] = useState<string | null>(null)
 
   const activeProgress = activeWorkout ? getWorkoutProgress(activeWorkout) : null
+  const recentHistory = [
+    ...history.slice(0, 6).map((session) => ({
+      type: 'workout' as const,
+      id: session.id,
+      timestamp: session.completedAt,
+      session,
+    })),
+    ...planImportNotices.slice(0, 6).map((notice) => ({
+      type: 'plan-import' as const,
+      id: notice.id,
+      timestamp: notice.importedAt,
+      notice,
+    })),
+  ]
+    .sort((a, b) => b.timestamp - a.timestamp)
+    .slice(0, 6)
 
   const handlePlanTap = (plan: WorkoutPlan) => {
     if (activeWorkout) {
@@ -179,14 +205,58 @@ export function HomeView({
       </section>
 
       {/* Recent Workout Sessions */}
-      {history.length > 0 ? (
+      {recentHistory.length > 0 ? (
         <section aria-label="Storico recente" className="space-y-3">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-text-secondary">
-            Ultime sessioni
+            Storico recente
           </h2>
 
           <div className="divide-y divide-border-subtle overflow-hidden rounded-[var(--theme-radius-lg)] border border-border-default bg-surface">
-            {history.slice(0, 6).map((session) => {
+            {recentHistory.map((entry) => {
+              if (entry.type === 'plan-import') {
+                const noticeContent = (
+                  <>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
+                      <Download className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-text-primary">
+                        Importate {entry.notice.importedCount}{' '}
+                        {entry.notice.importedCount === 1 ? 'scheda' : 'schede'}
+                      </p>
+                      <p className="text-xs text-text-muted">
+                        {formatShortDate(entry.notice.importedAt)}
+                      </p>
+                    </div>
+                    {entry.notice.planIds?.length ? (
+                      <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-text-muted" />
+                    ) : null}
+                  </>
+                )
+
+                if (entry.notice.planIds?.length) {
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() =>
+                        onOpenImportedPlans(entry.notice.planIds ?? [])
+                      }
+                      className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-elevated active:bg-interactive"
+                    >
+                      {noticeContent}
+                    </button>
+                  )
+                }
+
+                return (
+                  <div key={entry.id} className="flex items-center gap-3 px-4 py-3">
+                    {noticeContent}
+                  </div>
+                )
+              }
+
+              const { session } = entry
               const completedSets = session.exercises.reduce(
                 (acc, ex) => acc + ex.sets.length,
                 0,
