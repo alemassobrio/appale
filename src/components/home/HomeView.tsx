@@ -17,6 +17,7 @@ import type {
 } from '../../types/workout'
 import { formatDurationMinutes, formatRelativeDate, formatShortDate } from '../../utils/date'
 import { getWorkoutProgress } from '../../utils/workoutHelpers'
+import { triggerFeedbackHaptic } from '../../utils/audio'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 
 interface HomeViewProps {
@@ -24,9 +25,11 @@ interface HomeViewProps {
   history: WorkoutSession[]
   planImportNotices: PlanImportNotice[]
   activeWorkout: ActiveWorkout | null
+  hapticsEnabled: boolean
   getPlanLastSessionDate: (planId: string) => number | null
   onStartPlan: (planId: string) => void
   onResumeWorkout: () => void
+  onDiscardWorkout: () => void
   onOpenImportedPlans: (planIds: string[]) => void
   onDeleteSession: (sessionId: string) => void
   onOpenManage: () => void
@@ -37,15 +40,19 @@ export function HomeView({
   history,
   planImportNotices,
   activeWorkout,
+  hapticsEnabled,
   getPlanLastSessionDate,
   onStartPlan,
   onResumeWorkout,
+  onDiscardWorkout,
   onOpenImportedPlans,
   onDeleteSession,
   onOpenManage,
 }: HomeViewProps) {
   const [pendingStartPlan, setPendingStartPlan] = useState<WorkoutPlan | null>(null)
   const [pendingDeleteSessionId, setPendingDeleteSessionId] = useState<string | null>(null)
+  const [confirmDiscardWorkout, setConfirmDiscardWorkout] = useState(false)
+  const [discardArmedSessionId, setDiscardArmedSessionId] = useState<string | null>(null)
 
   const activeProgress = activeWorkout ? getWorkoutProgress(activeWorkout) : null
   const recentHistory = [
@@ -101,14 +108,41 @@ export function HomeView({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={onResumeWorkout}
-              className="flex min-h-12 shrink-0 items-center gap-1.5 rounded-[var(--theme-radius-md)] bg-accent px-4 py-2.5 text-sm font-bold text-text-on-accent shadow-sm active:scale-95"
-            >
-              <RotateCcw className="h-4 w-4" />
-              Riprendi
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (discardArmedSessionId !== activeWorkout.sessionId) {
+                    setDiscardArmedSessionId(activeWorkout.sessionId)
+                    if (hapticsEnabled) triggerFeedbackHaptic('danger')
+                    return
+                  }
+                  setConfirmDiscardWorkout(true)
+                }}
+                aria-label="Annulla allenamento"
+                title="Annulla allenamento"
+                data-feedback={
+                  discardArmedSessionId === activeWorkout.sessionId
+                    ? 'danger'
+                    : 'none'
+                }
+                className={`flex h-10 w-10 items-center justify-center rounded-[var(--theme-radius-md)] border border-danger/30 bg-danger-soft text-danger shadow-sm hover:bg-danger/20 active:scale-95 ${
+                  discardArmedSessionId === activeWorkout.sessionId
+                    ? 'discard-workout-shake'
+                    : ''
+                }`}
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onResumeWorkout}
+                className="flex min-h-12 shrink-0 items-center gap-1.5 rounded-[var(--theme-radius-md)] bg-accent px-4 py-2.5 text-sm font-bold text-text-on-accent shadow-sm active:scale-95"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Riprendi
+              </button>
+            </div>
           </div>
         </section>
       ) : null}
@@ -309,6 +343,24 @@ export function HomeView({
       ) : null}
 
       {/* Confirm Overwrite Active Workout */}
+      <ConfirmDialog
+        open={confirmDiscardWorkout}
+        title="Sei sicuro di voler annullare l'allenamento?"
+        description="L'allenamento in corso e le serie non salvate verranno perse."
+        confirmLabel="Annulla allenamento"
+        variant="danger"
+        placement="center"
+        onCancel={() => {
+          setConfirmDiscardWorkout(false)
+          setDiscardArmedSessionId(null)
+        }}
+        onConfirm={() => {
+          onDiscardWorkout()
+          setConfirmDiscardWorkout(false)
+          setDiscardArmedSessionId(null)
+        }}
+      />
+
       <ConfirmDialog
         open={Boolean(pendingStartPlan)}
         title="Sostituire l'allenamento attivo?"

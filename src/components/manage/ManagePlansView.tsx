@@ -3,13 +3,14 @@ import {
   useRef,
   useState,
   type ChangeEvent,
-  type FormEvent,
 } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   ChevronRight,
+  Copy,
   Download,
   Pencil,
   Plus,
@@ -19,6 +20,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import type { ExerciseDraft } from '../../hooks/useWorkoutStore'
+import { usePopupTransition } from '../../hooks/usePopupTransition'
 import type { Exercise, WorkoutPlan } from '../../types/workout'
 import { formatWeight } from '../../utils/workoutHelpers'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -44,6 +46,7 @@ interface ManagePlansViewProps {
     draft: ExerciseDraft,
   ) => void
   onDeleteExercise: (planId: string, exerciseId: string) => void
+  onDuplicateExercise: (planId: string, exerciseId: string) => void
   onReorderExercise: (
     planId: string,
     index: number,
@@ -67,6 +70,7 @@ export function ManagePlansView({
   onAddExercise,
   onUpdateExercise,
   onDeleteExercise,
+  onDuplicateExercise,
   onReorderExercise,
 }: ManagePlansViewProps) {
   const importInputRef = useRef<HTMLInputElement | null>(null)
@@ -153,8 +157,7 @@ export function ManagePlansView({
     }
   }
 
-  const handleSavePlanForm = (e: FormEvent) => {
-    e.preventDefault()
+  const handleSavePlanForm = () => {
     if (!planForm || !planForm.name.trim()) return
 
     if (planForm.mode === 'create') {
@@ -270,6 +273,16 @@ export function ManagePlansView({
                       className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-secondary disabled:opacity-30"
                     >
                       <ArrowDown className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onDuplicateExercise(selectedPlan.id, ex.id)
+                      }
+                      aria-label={`Duplica ${ex.name}`}
+                      className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-muted hover:text-text-primary"
+                    >
+                      <Copy className="h-4 w-4" />
                     </button>
                   </div>
 
@@ -575,7 +588,7 @@ interface PlanNameDialogProps {
   onImportClick?: () => void
   onChangeName: (value: string) => void
   onChangeSubtitle: (value: string) => void
-  onSubmit: (e: FormEvent) => void
+  onSubmit: () => void
   onClose: () => void
 }
 
@@ -590,15 +603,27 @@ function PlanNameDialog({
   onSubmit,
   onClose,
 }: PlanNameDialogProps) {
-  return (
+  const { isClosing, close } = usePopupTransition(onClose)
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-overlay p-4 backdrop-blur-xs sm:items-center"
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-overlay p-4 backdrop-blur-xs sm:items-center ${
+        isClosing ? 'popup-backdrop-exit' : 'popup-backdrop-enter'
+      }`}
       role="dialog"
       aria-modal="true"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close()
+      }}
     >
       <form
-        onSubmit={onSubmit}
-        className="w-full max-w-md space-y-4 rounded-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] safe-bottom"
+        onSubmit={(event) => {
+          event.preventDefault()
+          close(onSubmit)
+        }}
+        className={`w-full max-w-md space-y-4 rounded-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] safe-bottom ${
+          isClosing ? 'popup-panel-exit' : 'popup-panel-enter'
+        }`}
       >
         <div className="flex items-center justify-between gap-3">
           <h3 className="text-lg font-bold text-text-primary">
@@ -657,7 +682,7 @@ function PlanNameDialog({
         <div className="grid grid-cols-2 gap-3 pt-1">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => close()}
             className="min-h-12 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive text-sm font-semibold text-text-primary"
           >
             Annulla
@@ -670,6 +695,7 @@ function PlanNameDialog({
           </button>
         </div>
       </form>
-    </div>
+    </div>,
+    document.body,
   )
 }

@@ -395,6 +395,33 @@ export function useWorkoutStore() {
     )
   }, [])
 
+  const duplicateExercise = useCallback(
+    (planId: string, exerciseId: string) => {
+      const now = new Date().toISOString()
+      setPlans((prev) =>
+        prev.map((p) => {
+          if (p.id !== planId) return p
+
+          const exerciseIndex = p.exercises.findIndex(
+            (exercise) => exercise.id === exerciseId,
+          )
+          if (exerciseIndex === -1) return p
+
+          const exerciseToDuplicate = p.exercises[exerciseIndex]
+          const duplicatedExercise: Exercise = {
+            ...exerciseToDuplicate,
+            id: createId('ex'),
+          }
+          const exercises = [...p.exercises]
+          exercises.splice(exerciseIndex + 1, 0, duplicatedExercise)
+
+          return { ...p, exercises, updatedAt: now }
+        }),
+      )
+    },
+    [],
+  )
+
   const reorderExercise = useCallback(
     (planId: string, index: number, direction: -1 | 1) => {
       const now = new Date().toISOString()
@@ -485,6 +512,7 @@ export function useWorkoutStore() {
     addExercise,
     updateExercise,
     deleteExercise,
+    duplicateExercise,
     reorderExercise,
     exportBackup,
     importBackupFromJson,

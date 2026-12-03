@@ -12,6 +12,7 @@ import { HomeView } from './components/home/HomeView'
 import { MobileShell } from './components/layout/MobileShell'
 import { ManagePlansView } from './components/manage/ManagePlansView'
 import { ConfirmDialog } from './components/ui/ConfirmDialog'
+import { SiteShareDialog } from './components/ui/SiteShareDialog'
 import { RestTimerBar } from './components/workout/RestTimerBar'
 import { WorkoutView } from './components/workout/WorkoutView'
 import { useRestTimer } from './hooks/useRestTimer'
@@ -26,11 +27,15 @@ export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('home')
   const [savedToast, setSavedToast] = useState<string | null>(null)
   const [homeEntryKey, setHomeEntryKey] = useState(0)
+  const [manageEntryDirection, setManageEntryDirection] = useState<
+    'up' | 'down'
+  >('up')
   const [planSelectionMode, setPlanSelectionMode] = useState(false)
   const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([])
   const [highlightPlanIds, setHighlightPlanIds] = useState<string[]>([])
   const [confirmDeleteSelectedPlans, setConfirmDeleteSelectedPlans] =
     useState(false)
+  const [siteShareOpen, setSiteShareOpen] = useState(false)
 
   const store = useWorkoutStore()
   const restTimer = useRestTimer()
@@ -49,6 +54,9 @@ export function App() {
   const handleSelectTab = (tab: AppTab) => {
     if (tab === 'home' && activeTab !== 'home') {
       setHomeEntryKey((key) => key + 1)
+    }
+    if (tab === 'manage') {
+      setManageEntryDirection(activeTab === 'backup' ? 'down' : 'up')
     }
     if (tab !== 'manage') {
       setPlanSelectionMode(false)
@@ -116,6 +124,8 @@ export function App() {
       )
     }
   }
+
+  const siteUrl = `${window.location.origin}${window.location.pathname}`
 
   const handleCompleteNextSet = (
     exerciseIndex: number,
@@ -275,10 +285,15 @@ export function App() {
               <VolumeX className="h-4 w-4" />
             )}
           </button>
-          {activeTab === 'home' ? (
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-accent-soft text-accent">
+          {activeTab === 'home' || activeTab === 'backup' ? (
+            <button
+              type="button"
+              onClick={() => setSiteShareOpen(true)}
+              aria-label="Condividi il sito"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-accent-soft text-accent active:scale-95"
+            >
               <Share2 className="h-4 w-4" />
-            </div>
+            </button>
           ) : null}
         </div>
       }
@@ -348,12 +363,14 @@ export function App() {
             history={store.history}
             planImportNotices={store.planImportNotices}
             activeWorkout={store.activeWorkout}
+            hapticsEnabled={feedback.hapticsEnabled}
             getPlanLastSessionDate={store.getPlanLastSessionDate}
             onStartPlan={handleStartPlan}
             onResumeWorkout={() => setActiveTab('workout')}
+            onDiscardWorkout={handleDiscardWorkout}
             onOpenImportedPlans={handleOpenImportedPlans}
             onDeleteSession={store.deleteSession}
-            onOpenManage={() => setActiveTab('manage')}
+            onOpenManage={() => handleSelectTab('manage')}
           />
         </div>
       ) : null}
@@ -381,45 +398,77 @@ export function App() {
       ) : null}
 
       {activeTab === 'manage' ? (
-        <ManagePlansView
-          plans={store.plans}
-          selectionMode={planSelectionMode}
-          selectedPlanIds={selectedPlanIds}
-          highlightPlanIds={highlightPlanIds}
-          onClearPlanHighlights={clearPlanHighlights}
-          onSelectionModeChange={(enabled) => {
-            setPlanSelectionMode(enabled)
-            if (!enabled) setSelectedPlanIds([])
-          }}
-          onTogglePlanSelection={handleTogglePlanSelection}
-          onImportSharedPlans={store.importSharedPlans}
-          onAddPlan={store.addPlan}
-          onUpdatePlan={store.updatePlan}
-          onDeletePlan={store.deletePlan}
-          onReorderPlan={store.reorderPlan}
-          onAddExercise={store.addExercise}
-          onUpdateExercise={store.updateExercise}
-          onDeleteExercise={store.deleteExercise}
-          onReorderExercise={store.reorderExercise}
-        />
+        <div
+          className={
+            manageEntryDirection === 'down'
+              ? 'home-entry__content'
+              : 'home-entry-inverse__content'
+          }
+        >
+          <ManagePlansView
+            plans={store.plans}
+            selectionMode={planSelectionMode}
+            selectedPlanIds={selectedPlanIds}
+            highlightPlanIds={highlightPlanIds}
+            onClearPlanHighlights={clearPlanHighlights}
+            onSelectionModeChange={(enabled) => {
+              setPlanSelectionMode(enabled)
+              if (!enabled) setSelectedPlanIds([])
+            }}
+            onTogglePlanSelection={handleTogglePlanSelection}
+            onImportSharedPlans={store.importSharedPlans}
+            onAddPlan={store.addPlan}
+            onUpdatePlan={store.updatePlan}
+            onDeletePlan={store.deletePlan}
+            onReorderPlan={store.reorderPlan}
+            onAddExercise={store.addExercise}
+            onUpdateExercise={store.updateExercise}
+            onDeleteExercise={store.deleteExercise}
+            onDuplicateExercise={store.duplicateExercise}
+            onReorderExercise={store.reorderExercise}
+          />
+        </div>
       ) : null}
 
       {activeTab === 'backup' ? (
-        <BackupView
-          plansCount={store.plans.length}
-          historyCount={store.history.length}
-          wakeLockSupported={wakeLock.isSupported}
-          wakeLockEnabled={wakeLock.isEnabled}
-          wakeLockActive={wakeLock.isActive}
-          onToggleWakeLock={wakeLock.toggle}
-          soundEnabled={feedback.soundEnabled}
-          hapticsEnabled={feedback.hapticsEnabled}
-          vibrationSupported={feedback.vibrationSupported}
-          onToggleSound={feedback.toggleSound}
-          onToggleHaptics={feedback.toggleHaptics}
-          onExportBackup={store.exportBackup}
-          onImportBackup={store.importBackupFromJson}
-          onResetDefaults={store.resetDefaultPlans}
+        <div className="home-entry-inverse__content">
+          <BackupView
+            plansCount={store.plans.length}
+            historyCount={store.history.length}
+            wakeLockSupported={wakeLock.isSupported}
+            wakeLockEnabled={wakeLock.isEnabled}
+            wakeLockActive={wakeLock.isActive}
+            onToggleWakeLock={wakeLock.toggle}
+            soundEnabled={feedback.soundEnabled}
+            hapticsEnabled={feedback.hapticsEnabled}
+            vibrationSupported={feedback.vibrationSupported}
+            onToggleSound={feedback.toggleSound}
+            onToggleHaptics={feedback.toggleHaptics}
+            onExportBackup={store.exportBackup}
+            onImportBackup={store.importBackupFromJson}
+            onResetDefaults={store.resetDefaultPlans}
+          />
+        </div>
+      ) : null}
+
+      {siteShareOpen ? (
+        <SiteShareDialog
+          siteUrl={siteUrl}
+          onClose={() => setSiteShareOpen(false)}
+          onCopied={() => {
+            const message = 'Link copiato negli appunti.'
+            setSavedToast(message)
+            window.setTimeout(() => {
+              setSavedToast((current) => (current === message ? null : current))
+            }, 3500)
+          }}
+          onCopyError={() => {
+            const message = 'Impossibile copiare il link.'
+            setSavedToast(message)
+            window.setTimeout(() => {
+              setSavedToast((current) => (current === message ? null : current))
+            }, 3500)
+          }}
         />
       ) : null}
 

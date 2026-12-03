@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { Minus, Plus, X } from 'lucide-react'
 import type { ExerciseDraft } from '../../hooks/useWorkoutStore'
+import { usePopupTransition } from '../../hooks/usePopupTransition'
 import type { Exercise } from '../../types/workout'
 
 interface ExerciseFormSheetProps {
@@ -19,6 +21,7 @@ export function ExerciseFormSheet({
   onSave,
   onClose,
 }: ExerciseFormSheetProps) {
+  const { isClosing, close } = usePopupTransition(onClose)
   const [name, setName] = useState(initialExercise?.name ?? '')
   const [mode, setMode] = useState<'sets' | 'timed'>(initialExercise?.mode ?? 'sets')
   const [sets, setSets] = useState(
@@ -50,7 +53,7 @@ export function ExerciseFormSheet({
       setError('Inserisci il nome dell’esercizio.')
       return
     }
-    onSave({
+    const draft: ExerciseDraft = {
       name: name.trim(),
       mode,
       sets: Math.max(1, Math.min(10, Math.round(sets))),
@@ -62,24 +65,34 @@ export function ExerciseFormSheet({
       timerSeconds: Math.max(1, Math.min(600, Math.round(timerSeconds))),
       repeatCount: Math.max(1, Math.round(repeatCount)),
       changeSeconds,
-    })
+    }
+    close(() => onSave(draft))
   }
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-overlay backdrop-blur-xs sm:items-center sm:p-4"
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-overlay backdrop-blur-xs sm:items-center sm:p-4 ${
+        isClosing ? 'popup-backdrop-exit' : 'popup-backdrop-enter'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label={initialExercise ? 'Modifica esercizio' : 'Nuovo esercizio'}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close()
+      }}
     >
-      <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] sm:rounded-[var(--theme-radius-xl)] safe-bottom">
+      <div
+        className={`max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] sm:rounded-[var(--theme-radius-xl)] safe-bottom ${
+          isClosing ? 'popup-panel-exit' : 'popup-panel-enter'
+        }`}
+      >
         <div className="flex items-center justify-between gap-3">
           <h3 className="text-lg font-bold text-text-primary">
             {initialExercise ? 'Modifica esercizio' : 'Nuovo esercizio'}
           </h3>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => close()}
             aria-label="Chiudi"
             className="flex h-9 w-9 items-center justify-center rounded-full bg-interactive text-text-secondary"
           >
@@ -366,7 +379,7 @@ export function ExerciseFormSheet({
           <div className="grid grid-cols-2 gap-3 pt-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => close()}
               className="min-h-12 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive text-sm font-semibold text-text-primary"
             >
               Annulla
@@ -380,6 +393,7 @@ export function ExerciseFormSheet({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
