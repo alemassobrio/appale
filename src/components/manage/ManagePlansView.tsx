@@ -17,7 +17,6 @@ import {
   SquareCheckBig,
   StickyNote,
   Trash2,
-  Upload,
 } from 'lucide-react'
 import type { ExerciseDraft } from '../../hooks/useWorkoutStore'
 import type { Exercise, WorkoutPlan } from '../../types/workout'
