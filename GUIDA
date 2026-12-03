@@ -1,0 +1,146 @@
+# GUIDA APPALE
+
+Mappa pratica dell’interfaccia, in ordine dall’alto verso il basso. Ogni voce indica che cos’è, a cosa serve e dove intervenire. I numeri di riga puntano all’inizio della sezione: i dettagli sono nelle righe subito vicine.
+
+## Come orientarsi
+
+- **Aspetto e comportamento del controllo:** componente della schermata.
+- **Azione e stato:** callback in `App.tsx`, poi hook/store se l’azione modifica dati o impostazioni.
+- **Colori, animazioni e dimensioni condivise:** `src/styles/theme.css`; collegamento dei token alle classi Tailwind in `src/index.css`.
+- Le icone sono componenti `lucide-react`, dichiarati negli import del componente che le visualizza.
+
+## Struttura comune — presente in tutte le schede
+
+| Dall’alto | Elemento e ruolo | Codice / comportamento |
+|---|---|---|
+| Barra superiore | Header fisso: titolo e sottotitolo cambiano con la scheda; in Allenamento compare la freccia per tornare alla Home. | [MobileShell.tsx L57](src/components/layout/MobileShell.tsx#L57), [App.tsx L196](src/App.tsx#L196) |
+| Comandi a destra dell’header | Selezione schede (solo Schede), audio (sempre), Condividi (Home e Impostazioni). Dimensione circolare e stato ON/OFF. | [App.tsx L237](src/App.tsx#L237); audio: [useTapFeedback.ts L71](src/hooks/useTapFeedback.ts#L71) |
+| Area contenuti | Scorre verticalmente; padding laterale e spazio inferiore per la barra flottante e la navigazione. | [MobileShell.tsx L88](src/components/layout/MobileShell.tsx#L88) |
+| Barra flottante | Mostra il timer di recupero quando attivo o terminato; in Schede/selezione mostra Elimina e Condividi schede. | [App.tsx L300](src/App.tsx#L300), [RestTimerBar.tsx L25](src/components/workout/RestTimerBar.tsx#L25) |
+| Navigazione inferiore | Home, Schede, Impostazioni; durante una sessione Home diventa Live. Icona animata al tocco e pallino se l’allenamento è attivo. | [MobileShell.tsx L24](src/components/layout/MobileShell.tsx#L24), [MobileShell.tsx L98](src/components/layout/MobileShell.tsx#L98), [App.tsx L54](src/App.tsx#L54) |
+| Avviso temporaneo | Messaggi di successo/errore, per esempio link copiato o backup esportato. | [App.tsx L28](src/App.tsx#L28), [App.tsx L349](src/App.tsx#L349) |
+
+## 1. Home
+
+Ordine dei contenuti dall’alto verso il basso.
+
+| Elemento | Tipo, aspetto e funzione | Codice / collegamenti |
+|---|---|---|
+| Allenamento in corso | Riquadro condizionale con indicatore pulsante, nome scheda e serie completate. | [HomeView.tsx L89](src/components/home/HomeView.tsx#L89) |
+| Cestino | Pulsante rosso tenue, icona sola. Primo tocco per sessione: breve scossa e feedback aptico se abilitato/supportato; secondo: apre la conferma. Chiudendo la conferma si disarma e servono di nuovo due tocchi. | [HomeView.tsx L54](src/components/home/HomeView.tsx#L54), [HomeView.tsx L112](src/components/home/HomeView.tsx#L112), haptics: [audio.ts L167](src/utils/audio.ts#L167), preferenze: [useTapFeedback.ts L82](src/hooks/useTapFeedback.ts#L82), scossa: [theme.css L120](src/styles/theme.css#L120), [theme.css L290](src/styles/theme.css#L290) |
+| Riprendi | Pulsante verde accanto al cestino; apre la sessione attiva. | [HomeView.tsx L137](src/components/home/HomeView.tsx#L137), destinazione: [App.tsx L361](src/App.tsx#L361) |
+| Le tue schede | Titolo di sezione e link “Modifica schede” per aprire la gestione. | [HomeView.tsx L150](src/components/home/HomeView.tsx#L150), [App.tsx L368](src/App.tsx#L368) |
+| Schede disponibili | Se vuoto: testo “Nessuna scheda configurata” e pulsante “Crea la prima scheda”. Altrimenti ogni riquadro mostra nome, eventuale descrizione, numero esercizi/serie, ultimo allenamento e pulsante circolare Play/Freccia. Schede senza esercizi non avviabili. | [HomeView.tsx L166](src/components/home/HomeView.tsx#L166), tap/gestione sessione: [HomeView.tsx L75](src/components/home/HomeView.tsx#L75), [App.tsx L45](src/App.tsx#L45), creazione sessione: [workoutHelpers.ts L75](src/utils/workoutHelpers.ts#L75) |
+| Storico recente | Elenco cronologico di sessioni e importazioni; sessione: scheda, data, durata, serie e volume. Le importazioni aprono Schede se contengono schede collegate. | [HomeView.tsx L241](src/components/home/HomeView.tsx#L241), date: [date.ts L13](src/utils/date.ts#L13), [date.ts L48](src/utils/date.ts#L48) |
+| Elimina sessione | Cestino accanto a ogni sessione; apre conferma, poi rimuove solo la voce dallo storico. | [HomeView.tsx L330](src/components/home/HomeView.tsx#L330), conferma: [HomeView.tsx L381](src/components/home/HomeView.tsx#L381), store: [useWorkoutStore.ts L480](src/hooks/useWorkoutStore.ts#L480) |
+
+## 2. Allenamento / Live
+
+Se non c’è una sessione attiva, appare il riquadro “Nessun allenamento attivo” e un elenco di schede avviabili, ciascuna con nome, conteggio esercizi e pulsante Play: [WorkoutView.tsx L106](src/components/workout/WorkoutView.tsx#L106).
+
+Con una sessione attiva, l’ordine è:
+
+| Elemento | Tipo, aspetto e funzione | Codice / collegamenti |
+|---|---|---|
+| Riepilogo sessione | Serie completate/totali, volume, durata; il controllo “Schermo ON/OFF” gestisce il wake lock. Sotto: barra di avanzamento verde. | [WorkoutView.tsx L174](src/components/workout/WorkoutView.tsx#L174), [WorkoutView.tsx L205](src/components/workout/WorkoutView.tsx#L205), [useWakeLock.ts L4](src/hooks/useWakeLock.ts#L4) |
+| Schede esercizio | Una card per esercizio. Le non attive sono compatte e selezionabili; quella corrente è espansa. Mostra nome, serie, recupero, target, avanzamento segmentato, ultimo record e note. | [WorkoutView.tsx L234](src/components/workout/WorkoutView.tsx#L234), card: [ExerciseCard.tsx L97](src/components/workout/ExerciseCard.tsx#L97), storia: [workoutHelpers.ts L44](src/utils/workoutHelpers.ts#L44) |
+| Controlli della serie | Stepper −/+ per peso e ripetizioni; toccando il valore si può modificarlo direttamente. Pulsante “Completato”; azioni secondarie per annullare una serie o aggiungerne/rimuoverne. A esercizio finito: riepilogo, “Annulla ultima serie” e “1 serie”. | [ExerciseCard.tsx L262](src/components/workout/ExerciseCard.tsx#L262), stepper: [ExerciseCard.tsx L285](src/components/workout/ExerciseCard.tsx#L285), completamento: [ExerciseCard.tsx L460](src/components/workout/ExerciseCard.tsx#L460), store: [useWorkoutStore.ts L94](src/hooks/useWorkoutStore.ts#L94), [useWorkoutStore.ts L134](src/hooks/useWorkoutStore.ts#L134) |
+| Scheda completata | Avviso verde e istruzione per salvare la sessione. | [WorkoutView.tsx L267](src/components/workout/WorkoutView.tsx#L267) |
+| Termina e salva allenamento | Pulsante primario verde; conferma e salva le serie completate nello storico. | [WorkoutView.tsx L279](src/components/workout/WorkoutView.tsx#L279), azione: [App.tsx L173](src/App.tsx#L173), persistenza sessione: [useWorkoutStore.ts L271](src/hooks/useWorkoutStore.ts#L271) |
+| Annulla allenamento senza salvare | Pulsante secondario; conferma e scarta la sessione. | [WorkoutView.tsx L291](src/components/workout/WorkoutView.tsx#L291), azione condivisa: [App.tsx L188](src/App.tsx#L188), store: [useWorkoutStore.ts L300](src/hooks/useWorkoutStore.ts#L300) |
+| Timer recupero flottante | A riposo: preset 60/90/120/180 s. Attivo: barra progresso, countdown, etichetta, −15/+15 s, pausa/riprendi, annulla e preset rapidi. Terminato: avviso animato, chiusura o riavvio preset. | [RestTimerBar.tsx L25](src/components/workout/RestTimerBar.tsx#L25), logica: [useRestTimer.ts L25](src/hooks/useRestTimer.ts#L25), avvio automatico dopo serie: [App.tsx L130](src/App.tsx#L130) |
+
+## 3. Schede
+
+### Elenco schede
+
+| Dall’alto | Elemento e funzione | Codice / collegamenti |
+|---|---|---|
+| Istruzione | Invita a selezionare schede da condividere o a toccarne una per modificarla. | [ManagePlansView.tsx L420](src/components/manage/ManagePlansView.tsx#L420) |
+| Nuova scheda | Pulsante verde; apre il form per nome e descrizione. | [ManagePlansView.tsx L425](src/components/manage/ManagePlansView.tsx#L425), form: [ManagePlansView.tsx L595](src/components/manage/ManagePlansView.tsx#L595) |
+| Importa schede condivise | Input JSON nascosto; si apre dal flusso di creazione tramite icona download. Evidenzia le schede importate e mostra esito/errore. | [ManagePlansView.tsx L401](src/components/manage/ManagePlansView.tsx#L401), lettura: [ManagePlansView.tsx L128](src/components/manage/ManagePlansView.tsx#L128), store: [useWorkoutStore.ts L457](src/hooks/useWorkoutStore.ts#L457) |
+| Card scheda | Toccare nome/descrizione apre il dettaglio; in selezione mostra checkbox. Barra inferiore: frecce su/giù, rinomina e cestino. | [ManagePlansView.tsx L446](src/components/manage/ManagePlansView.tsx#L446), apertura: [ManagePlansView.tsx L174](src/components/manage/ManagePlansView.tsx#L174), operazioni schede: [useWorkoutStore.ts L305](src/hooks/useWorkoutStore.ts#L305), [useWorkoutStore.ts L319](src/hooks/useWorkoutStore.ts#L319), [useWorkoutStore.ts L330](src/hooks/useWorkoutStore.ts#L330), [useWorkoutStore.ts L334](src/hooks/useWorkoutStore.ts#L334) |
+| Selezione/condivisione | Seleziona più schede; la barra flottante permette eliminazione confermata o esportazione JSON. | selettore: [App.tsx L237](src/App.tsx#L237), barra: [App.tsx L300](src/App.tsx#L300), esportazione: [App.tsx L93](src/App.tsx#L93), formato: [storage.ts L64](src/utils/storage.ts#L64) |
+
+### Dettaglio di una scheda
+
+| Dall’alto | Elemento e funzione | Codice / collegamenti |
+|---|---|---|
+| Tutte le schede / Rinomina | Ritorno all’elenco e apertura del form di modifica nome/descrizione. | [ManagePlansView.tsx L186](src/components/manage/ManagePlansView.tsx#L186) |
+| Riepilogo | Nome, descrizione e conteggio esercizi. | [ManagePlansView.tsx L213](src/components/manage/ManagePlansView.tsx#L213) |
+| Card esercizio | Nome, serie, ripetizioni, recupero, peso base e note. Frecce riordinano; Duplica copia l’esercizio subito sotto con nuovo ID; Modifica apre il form; cestino chiede conferma. | [ManagePlansView.tsx L227](src/components/manage/ManagePlansView.tsx#L227), duplicate: [ManagePlansView.tsx L277](src/components/manage/ManagePlansView.tsx#L277), store: [useWorkoutStore.ts L398](src/hooks/useWorkoutStore.ts#L398) |
+| Aggiungi esercizio | Apre il form vuoto. Salva aggiunge o aggiorna l’esercizio. | [ManagePlansView.tsx L324](src/components/manage/ManagePlansView.tsx#L324), store: [useWorkoutStore.ts L339](src/hooks/useWorkoutStore.ts#L339), [useWorkoutStore.ts L356](src/hooks/useWorkoutStore.ts#L356) |
+
+### Popup Nuova/Modifica scheda
+
+- Campi: **Nome scheda** (obbligatorio) e **Descrizione breve** (opzionale); in creazione è disponibile anche l’importazione JSON.
+- Pulsanti **Annulla** e **Salva**; click sullo sfondo chiude. Entrata dal basso, uscita verso il basso.
+- Implementazione e dimensioni: [ManagePlansView.tsx L583](src/components/manage/ManagePlansView.tsx#L583); apertura/salvataggio: [ManagePlansView.tsx L160](src/components/manage/ManagePlansView.tsx#L160); transizione comune: [usePopupTransition.ts L1](src/hooks/usePopupTransition.ts#L1).
+
+### Popup Nuovo/Modifica esercizio
+
+- Campi iniziali: nome e note; selezione **A serie / A tempo**.
+- **A serie:** serie (1–10), ripetizioni target, peso base, step peso.
+- **A tempo:** durata timer, numero ripetizioni, secondi di cambio.
+- Preset: step peso 1/2/2,5/5 kg; timer 15/30/45/60/90 s; cambio 0/5/10 s; recupero 60/90/120/180 s. I campi timer e recupero accettano anche valori personalizzati; le serie sono limitate a 1–10.
+- Entrambe: **Annulla**, chiusura con click esterno e **Salva esercizio**.
+- Form/validazione: [ExerciseFormSheet.tsx L50](src/components/manage/ExerciseFormSheet.tsx#L50), campi e controlli: [ExerciseFormSheet.tsx L111](src/components/manage/ExerciseFormSheet.tsx#L111), overlay: [ExerciseFormSheet.tsx L72](src/components/manage/ExerciseFormSheet.tsx#L72), animazione comune: [theme.css L112](src/styles/theme.css#L112).
+
+## 4. Impostazioni
+
+| Dall’alto | Elemento e funzione | Codice |
+|---|---|---|
+| Salvataggio Offline-First | Testo informativo e contatori schede/sessioni salvate localmente. | [BackupView.tsx L140](src/components/backup/BackupView.tsx#L140), lettura dati: [useWorkoutStore.ts L32](src/hooks/useWorkoutStore.ts#L32) |
+| Backup JSON | Importa un file JSON (con conferma prima della sostituzione) o esporta schede e storico. Mostra messaggi di esito/errore. | [BackupView.tsx L176](src/components/backup/BackupView.tsx#L176), gestione file: [BackupView.tsx L61](src/components/backup/BackupView.tsx#L61), [BackupView.tsx L82](src/components/backup/BackupView.tsx#L82), validazione: [storage.ts L125](src/utils/storage.ts#L125) |
+| Feedback Tasti | Interruttori ON/OFF per suono e vibrazione; la vibrazione dipende dal supporto del browser/dispositivo e dalla preferenza. | [BackupView.tsx L208](src/components/backup/BackupView.tsx#L208), preferenze/audio: [useTapFeedback.ts L26](src/hooks/useTapFeedback.ts#L26), [audio.ts L151](src/utils/audio.ts#L151) |
+| Ottimizzazione iPhone | Interruttore Screen Wake Lock se disponibile, stato e istruzioni per aggiungere l’app alla Home da Safari. | [BackupView.tsx L272](src/components/backup/BackupView.tsx#L272), implementazione: [useWakeLock.ts L4](src/hooks/useWakeLock.ts#L4) |
+| Ripristino | Ripristina le schede predefinite mantenendo lo storico oppure ripristina tutto. Entrambe le azioni chiedono conferma. | [BackupView.tsx L321](src/components/backup/BackupView.tsx#L321), conferme: [BackupView.tsx L344](src/components/backup/BackupView.tsx#L344), store: [useWorkoutStore.ts L484](src/hooks/useWorkoutStore.ts#L484) |
+| Condividi | Stesso pulsante dell’header Home; copia il link o usa la condivisione nativa, se disponibile. | apertura: [App.tsx L237](src/App.tsx#L237), popup: [SiteShareDialog.tsx L12](src/components/ui/SiteShareDialog.tsx#L12) |
+
+## 5. Popup e conferme condivisi
+
+Tutti i popup si chiudono con il pulsante di chiusura/annulla oppure cliccando fuori; entrata dal basso e uscita verso il basso. **Conferma** esegue l’azione prevista; l’aspetto danger usa il colore semantico rosso.
+
+| Popup | Contesto e testo | Codice |
+|---|---|---|
+| Condividi APPALE | Campo link in sola lettura; Copia link, Condividi nativo o Chiudi; avviso a copia riuscita. | [SiteShareDialog.tsx L58](src/components/ui/SiteShareDialog.tsx#L58), copia: [SiteShareDialog.tsx L20](src/components/ui/SiteShareDialog.tsx#L20), chiamata: [App.tsx L455](src/App.tsx#L455) |
+| Conferma annullamento Home | “Sei sicuro di voler annullare l’allenamento?”; posizionato al centro; chiudendolo il cestino torna allo stato da doppio tocco. | [HomeView.tsx L345](src/components/home/HomeView.tsx#L345) |
+| Conferme Allenamento | Terminare/salvare o annullare senza salvare la sessione attiva. | [WorkoutView.tsx L302](src/components/workout/WorkoutView.tsx#L302), [WorkoutView.tsx L321](src/components/workout/WorkoutView.tsx#L321) |
+| Conferme Home | Sostituzione dell’allenamento attivo e rimozione sessione dallo storico. | [HomeView.tsx L364](src/components/home/HomeView.tsx#L364), [HomeView.tsx L380](src/components/home/HomeView.tsx#L380) |
+| Conferme Schede | Eliminazione scheda/esercizio; importazione schede condivise segue il form Nuova scheda. | [ManagePlansView.tsx L377](src/components/manage/ManagePlansView.tsx#L377), [ManagePlansView.tsx L561](src/components/manage/ManagePlansView.tsx#L561) |
+| Conferme Impostazioni | Sostituzione da backup e ripristino schede/tutti i dati. | [BackupView.tsx L344](src/components/backup/BackupView.tsx#L344), [BackupView.tsx L354](src/components/backup/BackupView.tsx#L354) |
+| Struttura comune | Overlay, pulsanti, click esterno, animazioni e posizionamento (bottom/center). | [ConfirmDialog.tsx L25](src/components/ui/ConfirmDialog.tsx#L25), [theme.css L104](src/styles/theme.css#L104), [theme.css L250](src/styles/theme.css#L250) |
+
+## 6. Aspetto, colori e animazioni
+
+| Cosa modificare | Dove |
+|---|---|
+| Palette centralizzata: valori esatti sotto; le classi `bg-*`, `text-*` e `border-*` derivano da questi token. | [theme.css L9](src/styles/theme.css#L9), mapping: [index.css L5](src/index.css#L5) |
+| Raggi degli angoli, ombre, altezza header/nav e safe area. | [theme.css L43](src/styles/theme.css#L43), [theme.css L50](src/styles/theme.css#L50), [theme.css L54](src/styles/theme.css#L54), [theme.css L84](src/styles/theme.css#L84) |
+| Ingresso Live, cambio schermata, icona nav, timer terminato, evidenziazione scheda importata e scossa cestino. | Classi: [theme.css L88](src/styles/theme.css#L88), rimbalzo timer: [RestTimerBar.tsx L42](src/components/workout/RestTimerBar.tsx#L42); keyframe: [theme.css L182](src/styles/theme.css#L182), [theme.css L214](src/styles/theme.css#L214), [theme.css L290](src/styles/theme.css#L290), [theme.css L348](src/styles/theme.css#L348) |
+| Ingresso/uscita popup e rispetto di “riduci movimento”. | [theme.css L104](src/styles/theme.css#L104), [theme.css L250](src/styles/theme.css#L250), [theme.css L375](src/styles/theme.css#L375); durata uscita: [usePopupTransition.ts L3](src/hooks/usePopupTransition.ts#L3) |
+| Stile specifico dei controlli | Classi Tailwind nel rispettivo componente; cerca il testo/`aria-label` del controllo nella tabella della schermata. |
+
+### Valori dei token
+
+| Gruppo | Token e valore | Dove |
+|---|---|---|
+| Superfici | App `#09090b`; surface `#121216`; elevated `#1a1a21`; interactive `#23232c`; hover `#2d2d38`; overlay `rgba(9, 9, 11, 0.85)`. | [theme.css L9](src/styles/theme.css#L9) |
+| Bordi | Subtle/default/strong: bianco con opacità `0.06` / `0.11` / `0.22`. | [theme.css L17](src/styles/theme.css#L17) |
+| Testo | Primario `#f4f4f5`; secondario `#a1a1aa`; muted `#71717a`; su accent `#052e16`. | [theme.css L22](src/styles/theme.css#L22) |
+| Accent | Verde `#22c55e`; hover `#16a34a`; soft/bordo con opacità `0.14` / `0.32`. | [theme.css L28](src/styles/theme.css#L28) |
+| Stati | Info `#38bdf8`; warning `#f59e0b`; danger `#ef4444`; soft rispettivamente con opacità `0.14`, `0.15`, `0.15`. | [theme.css L33](src/styles/theme.css#L33) |
+| Forma/ombra | Raggi: `0.5/0.75/1/1.25rem`, pill `9999px`; ombre card/floating ai token indicati. | [theme.css L43](src/styles/theme.css#L43), [theme.css L50](src/styles/theme.css#L50) |
+| Font e layout | Stack nativo iOS/Inter/system; header e nav `3.5rem`/`4.25rem`; safe area per notch e barra inferiore. | [theme.css L54](src/styles/theme.css#L54), [theme.css L60](src/styles/theme.css#L60), [theme.css L80](src/styles/theme.css#L80) |
+
+## 7. Dove modificare la logica
+
+| Obiettivo | File di riferimento |
+|---|---|
+| Collegare un pulsante della schermata a un’azione globale o cambiare navigazione | [App.tsx L45](src/App.tsx#L45), [App.tsx L54](src/App.tsx#L54); composizione delle schermate: [App.tsx L361](src/App.tsx#L361) |
+| Aggiungere/modificare/eliminare/duplicare e riordinare schede o esercizi | [useWorkoutStore.ts L305](src/hooks/useWorkoutStore.ts#L305), [useWorkoutStore.ts L339](src/hooks/useWorkoutStore.ts#L339), [useWorkoutStore.ts L383](src/hooks/useWorkoutStore.ts#L383), [useWorkoutStore.ts L398](src/hooks/useWorkoutStore.ts#L398), [useWorkoutStore.ts L425](src/hooks/useWorkoutStore.ts#L425) |
+| Aggiornare serie, completare esercizi, salvare o scartare sessioni | [useWorkoutStore.ts L94](src/hooks/useWorkoutStore.ts#L94), [useWorkoutStore.ts L134](src/hooks/useWorkoutStore.ts#L134), [useWorkoutStore.ts L271](src/hooks/useWorkoutStore.ts#L271), [useWorkoutStore.ts L300](src/hooks/useWorkoutStore.ts#L300) |
+| Persistenza locale, backup e file condivisi | [storage.ts L11](src/utils/storage.ts#L11), [storage.ts L23](src/utils/storage.ts#L23), [storage.ts L50](src/utils/storage.ts#L50), [storage.ts L125](src/utils/storage.ts#L125), [storage.ts L197](src/utils/storage.ts#L197) |
+| Formato esercizio/scheda/sessione | [workout.ts L1](src/types/workout.ts#L1) |
+| Feedback sonoro/vibrazione | [useTapFeedback.ts L26](src/hooks/useTapFeedback.ts#L26), [audio.ts L99](src/utils/audio.ts#L99), [audio.ts L167](src/utils/audio.ts#L167) |
+| Calcoli di avanzamento, storico, peso e spostamento elementi | [workoutHelpers.ts L24](src/utils/workoutHelpers.ts#L24), [workoutHelpers.ts L44](src/utils/workoutHelpers.ts#L44), [workoutHelpers.ts L113](src/utils/workoutHelpers.ts#L113), [workoutHelpers.ts L135](src/utils/workoutHelpers.ts#L135), [workoutHelpers.ts L140](src/utils/workoutHelpers.ts#L140) |
