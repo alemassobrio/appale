@@ -54,12 +54,9 @@ function ConfirmDialogContent({
       }}
     >
       <div
-        className={`w-full max-w-md rounded-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] safe-bottom ${
+        className={`w-full max-w-md rounded-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] safe-bottom-card ${
           isClosing ? 'popup-panel-exit' : 'popup-panel-enter'
         }`}
-        style={
-          placement === 'center' ? { paddingBottom: '0.75rem' } : undefined
-        }
       >
         <div className="flex items-start justify-between gap-3">
           <h3

@@ -43,6 +43,7 @@ export function App() {
   const [timedExerciseActive, setTimedExerciseActive] = useState(false)
   const [timedExerciseDisplay, setTimedExerciseDisplay] =
     useState<TimedExerciseDisplay | null>(null)
+  const [openTimedTimerRequest, setOpenTimedTimerRequest] = useState(0)
 
   const store = useWorkoutStore()
   const restTimer = useRestTimer()
@@ -261,6 +262,20 @@ export function App() {
     handleSelectTab('home')
   }
 
+  const handleDeleteAllData = () => {
+    store.deleteAllData()
+    restTimer.stop()
+    wakeLock.setEnabled(true)
+    feedback.reset()
+    setTimedExerciseActive(false)
+    setTimedExerciseDisplay(null)
+    setSavedToast(null)
+    setPlanSelectionMode(false)
+    setSelectedPlanIds([])
+    setHighlightPlanIds([])
+    setActiveTab('backup')
+  }
+
   const getHeaderMeta = (): { title: string; subtitle?: string } => {
     switch (activeTab) {
       case 'home':
@@ -298,9 +313,14 @@ export function App() {
     restTimer.isActive ||
     restTimer.justFinished
   const showTimedExerciseBar =
-    activeTab !== 'workout' &&
     store.activeWorkout !== null &&
-    timedExerciseDisplay !== null
+    timedExerciseDisplay !== null &&
+    !timedExerciseDisplay.isPopupOpen
+
+  const handleOpenTimedTimer = () => {
+    setOpenTimedTimerRequest((request) => request + 1)
+    if (activeTab !== 'workout') handleSelectTab('workout')
+  }
 
   return (
     <MobileShell
@@ -391,7 +411,8 @@ export function App() {
             {showTimedExerciseBar && timedExerciseDisplay ? (
               <button
                 type="button"
-                onClick={() => handleSelectTab('workout')}
+                data-feedback="step"
+                onClick={handleOpenTimedTimer}
                 className="flex min-h-16 w-full items-center justify-between gap-3 rounded-[var(--theme-radius-lg)] border border-accent-border bg-surface px-4 py-3 text-left shadow-[var(--theme-shadow-floating)] active:scale-[0.99]"
               >
                 <span className="flex min-w-0 items-center gap-2.5">
@@ -400,12 +421,10 @@ export function App() {
                     <span className="block truncate text-sm font-bold text-text-primary">
                       {timedExerciseDisplay.exerciseName}
                     </span>
-                    <span className="block text-xs text-text-secondary">
+                    <span className="block truncate text-xs text-text-secondary">
                       {timedExerciseDisplay.isCompleted
-                        ? 'ESERCIZIO COMPLETATO!'
-                        : timedExerciseDisplay.isPaused
-                          ? 'Timer in pausa · Apri Live'
-                          : 'Timer in corso · Apri Live'}
+                        ? 'Esercizio completato · Apri timer'
+                        : `${timedExerciseDisplay.phase === 'change' ? (timedExerciseDisplay.transitionLabel === 'rest' ? 'Recupero intervallo' : 'Cambio lato') : 'Lavoro'} · Round ${timedExerciseDisplay.roundNumber}/${timedExerciseDisplay.totalRounds} · ${timedExerciseDisplay.isPaused ? 'in pausa' : 'in corso'}`}
                     </span>
                   </span>
                 </span>
@@ -413,7 +432,7 @@ export function App() {
                   <span
                     className={`text-xl font-bold tabular-nums ${
                       timedExerciseDisplay.phase === 'change'
-                        ? 'text-danger'
+                        ? 'text-warning'
                         : 'text-accent'
                     }`}
                   >
@@ -510,6 +529,7 @@ export function App() {
             wakeLockSupported={wakeLock.isSupported}
             wakeLockEnabled={wakeLock.isEnabled}
             wakeLockActive={wakeLock.isActive}
+            openTimedTimerRequest={openTimedTimerRequest}
             onToggleWakeLock={wakeLock.toggle}
             onStartPlan={handleStartPlan}
             onUpdateSet={store.updateSetValues}
@@ -577,7 +597,8 @@ export function App() {
             onToggleHaptics={feedback.toggleHaptics}
             onExportBackup={store.exportBackup}
             onImportBackup={store.importBackupFromJson}
-            onResetDefaults={store.resetDefaultPlans}
+            onAddTestPlans={store.addTestPlans}
+            onDeleteAllData={handleDeleteAllData}
           />
         </div>
       ) : null}

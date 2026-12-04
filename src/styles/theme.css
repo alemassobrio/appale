@@ -85,6 +85,14 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+.safe-bottom-card {
+  padding-bottom: 1.25rem;
+}
+
+.safe-bottom-sheet {
+  padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+}
+
 .live-entry__content {
   animation: appale-live-arrive 920ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -99,6 +107,48 @@ body {
 
 .home-entry-inverse__content {
   animation: appale-home-arrive-inverse 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.preset-feedback-settled {
+  background-color: var(--theme-bg-surface);
+  border-color: var(--theme-border-strong);
+  color: var(--theme-text-secondary);
+}
+
+.preset-feedback-flash-a {
+  animation: preset-feedback-fade-a 5s linear forwards;
+}
+
+.preset-feedback-flash-b {
+  animation: preset-feedback-fade-b 5s linear forwards;
+}
+
+@keyframes preset-feedback-fade-a {
+  from {
+    background-color: var(--theme-accent);
+    border-color: var(--theme-accent);
+    color: var(--theme-text-on-accent);
+  }
+
+  to {
+    background-color: var(--theme-bg-surface);
+    border-color: var(--theme-border-strong);
+    color: var(--theme-text-secondary);
+  }
+}
+
+@keyframes preset-feedback-fade-b {
+  from {
+    background-color: var(--theme-accent);
+    border-color: var(--theme-accent);
+    color: var(--theme-text-on-accent);
+  }
+
+  to {
+    background-color: var(--theme-bg-surface);
+    border-color: var(--theme-border-strong);
+    color: var(--theme-text-secondary);
+  }
 }
 
 .popup-backdrop-enter {
@@ -388,6 +438,11 @@ body {
   .imported-plan-highlight,
   .imported-plan-glow {
     animation: none;
+  }
+
+  .preset-feedback-flash-a,
+  .preset-feedback-flash-b {
+    animation-duration: 1ms;
   }
 
   .nav-icon-flash::before,

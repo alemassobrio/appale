@@ -106,6 +106,7 @@ export function buildActiveWorkoutFromPlan(
       timerSeconds: ex.timerSeconds ?? 30,
       repeatCount,
       changeSeconds: ex.changeSeconds ?? 0,
+      transitionLabel: ex.transitionLabel ?? 'change',
       sets,
     }
   })

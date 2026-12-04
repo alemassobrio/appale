@@ -6,7 +6,7 @@ import { loadRestTimer, removeStorage, STORAGE_KEYS, writeStorage } from '../uti
 const IDLE_STATE: RestTimerState = {
   isRunning: false,
   isPaused: false,
-  durationSeconds: 90,
+  durationSeconds: 60,
   endTime: null,
   remainingWhenPaused: null,
   label: undefined,

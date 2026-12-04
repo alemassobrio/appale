@@ -11,6 +11,7 @@ export interface Exercise {
   timerSeconds?: number
   repeatCount?: number
   changeSeconds?: number
+  transitionLabel?: 'change' | 'rest'
 }
 
 export interface WorkoutPlan {
@@ -41,6 +42,7 @@ export interface ExerciseSessionLog {
   timerSeconds?: number
   repeatCount?: number
   changeSeconds?: number
+  transitionLabel?: 'change' | 'rest'
   sets: CompletedSetLog[]
 }
 
@@ -75,6 +77,10 @@ export interface TimedExerciseDisplay {
   remainingSeconds: number
   isPaused: boolean
   isCompleted: boolean
+  isPopupOpen: boolean
+  roundNumber: number
+  totalRounds: number
+  transitionLabel: 'change' | 'rest'
 }
 
 export interface RestTimerState {

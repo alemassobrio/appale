@@ -89,11 +89,17 @@ export function useTapFeedback() {
     }
   }, [prefs])
 
+  const reset = useCallback(() => {
+    prefsRef.current = DEFAULT_PREFS
+    setPrefs(DEFAULT_PREFS)
+  }, [])
+
   return {
     soundEnabled: prefs.soundEnabled,
     hapticsEnabled: prefs.hapticsEnabled,
     vibrationSupported: isVibrationSupported(),
     toggleSound,
     toggleHaptics,
+    reset,
   }
 }

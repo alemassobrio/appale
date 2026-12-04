@@ -238,8 +238,25 @@ export function ManagePlansView({
                   <div className="min-w-0 flex-1">
                     <h3 className="font-semibold text-text-primary">{ex.name}</h3>
                     <p className="mt-0.5 text-xs text-text-secondary tabular-nums">
-                      {ex.sets} serie · {ex.targetReps} rip · {ex.restSeconds}s rec ·
-                      base {formatWeight(ex.defaultWeight)} kg (±{ex.weightStep} kg)
+                      {ex.mode === 'timed' ? (
+                        <>
+                          {ex.repeatCount ?? ex.sets} round · {ex.timerSeconds ?? 30}s
+                          lavoro ·{' '}
+                          {ex.changeSeconds
+                            ? `${ex.changeSeconds}s ${
+                                ex.transitionLabel === 'rest'
+                                  ? 'recupero'
+                                  : 'cambio lato'
+                              } tra i round`
+                            : 'senza transizione'}
+                        </>
+                      ) : (
+                        <>
+                          {ex.sets} serie · {ex.targetReps} rip · {ex.restSeconds}s
+                          rec · base {formatWeight(ex.defaultWeight)} kg (±
+                          {ex.weightStep} kg)
+                        </>
+                      )}
                     </p>
                     {ex.notes ? (
                       <p className="mt-1.5 flex items-start gap-1.5 text-xs text-text-muted">
@@ -621,7 +638,7 @@ function PlanNameDialog({
           event.preventDefault()
           close(onSubmit)
         }}
-        className={`w-full max-w-md space-y-4 rounded-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] safe-bottom ${
+        className={`w-full max-w-md space-y-4 rounded-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] safe-bottom-card ${
           isClosing ? 'popup-panel-exit' : 'popup-panel-enter'
         }`}
       >

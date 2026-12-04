@@ -68,7 +68,7 @@ export function SiteShareDialog({
       }}
     >
       <div
-        className={`w-full max-w-md rounded-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] safe-bottom ${
+        className={`w-full max-w-md rounded-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] safe-bottom-card ${
           isClosing ? 'popup-panel-exit' : 'popup-panel-enter'
         }`}
       >

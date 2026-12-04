@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { cloneDefaultPlans } from '../data/defaultPlans'
+import { cloneTestPlans } from '../data/testPlans'
 import type {
   ActiveWorkout,
   AppBackupPayload,
@@ -10,6 +10,7 @@ import type {
 } from '../types/workout'
 import {
   createBackupPayload,
+  clearLegacyStorage,
   loadActiveWorkout,
   readStorage,
   removeStorage,
@@ -31,7 +32,7 @@ export type ExerciseDraft = Omit<Exercise, 'id'>
 
 export function useWorkoutStore() {
   const [plans, setPlans] = useState<WorkoutPlan[]>(() =>
-    readStorage<WorkoutPlan[]>(STORAGE_KEYS.PLANS, cloneDefaultPlans()),
+    readStorage<WorkoutPlan[]>(STORAGE_KEYS.PLANS, []),
   )
   const [history, setHistory] = useState<WorkoutSession[]>(() =>
     readStorage<WorkoutSession[]>(STORAGE_KEYS.HISTORY, []),
@@ -554,13 +555,25 @@ export function useWorkoutStore() {
     setHistory((prev) => prev.filter((s) => s.id !== sessionId))
   }, [])
 
-  const resetDefaultPlans = useCallback((clearHistory = false) => {
-    setPlans(cloneDefaultPlans())
-    if (clearHistory) {
-      setHistory([])
-      setPlanImportNotices([])
-      setActiveWorkout(null)
-    }
+  const addTestPlans = useCallback(() => {
+    const existingIds = new Set(plans.map((plan) => plan.id))
+    const plansToAdd = cloneTestPlans().filter((plan) => !existingIds.has(plan.id))
+    if (plansToAdd.length === 0) return 0
+
+    setPlans((current) => {
+      const currentIds = new Set(current.map((plan) => plan.id))
+      const newPlans = plansToAdd.filter((plan) => !currentIds.has(plan.id))
+      return newPlans.length > 0 ? [...current, ...newPlans] : current
+    })
+    return plansToAdd.length
+  }, [plans])
+
+  const deleteAllData = useCallback(() => {
+    setPlans([])
+    setHistory([])
+    setPlanImportNotices([])
+    setActiveWorkout(null)
+    clearLegacyStorage()
   }, [])
 
   return {
@@ -593,6 +606,7 @@ export function useWorkoutStore() {
     importBackupFromJson,
     importSharedPlans,
     deleteSession,
-    resetDefaultPlans,
+    addTestPlans,
+    deleteAllData,
   }
 }

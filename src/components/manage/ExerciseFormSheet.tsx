@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Minus, Plus, X } from 'lucide-react'
 import type { ExerciseDraft } from '../../hooks/useWorkoutStore'
 import { usePopupTransition } from '../../hooks/usePopupTransition'
 import type { Exercise } from '../../types/workout'
+import { formatSeconds } from '../../utils/date'
 
 interface ExerciseFormSheetProps {
   initialExercise?: Exercise | null
@@ -15,6 +16,44 @@ const REST_PRESETS = [60, 90, 120, 180]
 const STEP_PRESETS = [1, 2, 2.5, 5]
 const TIMER_PRESETS = [15, 30, 45, 60, 90]
 const CHANGE_PRESETS = [0, 5, 10]
+const INTERVAL_PRESETS = [
+  {
+    label: 'Tabata classico · 20/10 × 8',
+    timerSeconds: 20,
+    changeSeconds: 10,
+    repeatCount: 8,
+    transitionLabel: 'rest',
+  },
+  {
+    label: 'Cambio lato · 45/10 × 2',
+    timerSeconds: 45,
+    changeSeconds: 10,
+    repeatCount: 2,
+    transitionLabel: 'change',
+  },
+  {
+    label: 'Cambio lato · 60/10 × 2',
+    timerSeconds: 60,
+    changeSeconds: 10,
+    repeatCount: 2,
+    transitionLabel: 'change',
+  },
+] as const
+const PRESET_GROUPS = [
+  'interval',
+  'timer',
+  'change',
+  'transition',
+  'rest',
+  'weightStep',
+] as const
+
+type PresetGroup = (typeof PRESET_GROUPS)[number]
+type PresetFeedback = {
+  id: string
+  phase: 'flashing' | 'settled'
+  sequence: number
+}
 
 export function ExerciseFormSheet({
   initialExercise,
@@ -28,7 +67,7 @@ export function ExerciseFormSheet({
     Math.max(1, Math.min(10, initialExercise?.sets ?? 3)),
   )
   const [targetReps, setTargetReps] = useState(initialExercise?.targetReps ?? '8-10')
-  const [restSeconds, setRestSeconds] = useState(initialExercise?.restSeconds ?? 90)
+  const [restSeconds, setRestSeconds] = useState(initialExercise?.restSeconds ?? 60)
   const [timerSeconds, setTimerSeconds] = useState(
     Math.max(1, Math.min(600, initialExercise?.timerSeconds ?? 30)),
   )
@@ -40,12 +79,103 @@ export function ExerciseFormSheet({
       ? initialExercise.changeSeconds
       : 0,
   )
+  const [transitionLabel, setTransitionLabel] = useState<'change' | 'rest'>(
+    initialExercise?.transitionLabel ?? 'change',
+  )
   const [defaultWeight, setDefaultWeight] = useState(
     initialExercise?.defaultWeight ?? 20,
   )
   const [weightStep, setWeightStep] = useState(initialExercise?.weightStep ?? 2.5)
   const [notes, setNotes] = useState(initialExercise?.notes ?? '')
   const [error, setError] = useState<string | null>(null)
+  const [presetFeedback, setPresetFeedback] = useState<
+    Partial<Record<PresetGroup, PresetFeedback>>
+  >({})
+  const presetTimersRef = useRef<Partial<Record<PresetGroup, number>>>({})
+  const presetSequenceRef = useRef(0)
+  const previewRepeatCount = Math.max(1, Math.round(repeatCount || 1))
+  const previewTimerSeconds = Math.max(1, Math.round(timerSeconds || 1))
+  const previewChangeSeconds = Math.max(0, Math.round(changeSeconds || 0))
+  const totalIntervalSeconds =
+    previewRepeatCount * previewTimerSeconds +
+    Math.max(0, previewRepeatCount - 1) * previewChangeSeconds
+
+  const cancelPresetTimer = (group: PresetGroup) => {
+    const timerId = presetTimersRef.current[group]
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId)
+      delete presetTimersRef.current[group]
+    }
+  }
+
+  const clearPresetFeedback = (...groups: PresetGroup[]) => {
+    groups.forEach(cancelPresetTimer)
+    setPresetFeedback((current) => {
+      let next = current
+      groups.forEach((group) => {
+        if (!next[group]) return
+        if (next === current) next = { ...current }
+        delete next[group]
+      })
+      return next
+    })
+  }
+
+  const activatePreset = (
+    group: PresetGroup,
+    id: string,
+    invalidatedGroups: PresetGroup[] = [],
+  ) => {
+    const groupsToClear = [...new Set([group, ...invalidatedGroups])]
+    groupsToClear.forEach(cancelPresetTimer)
+    const sequence = ++presetSequenceRef.current
+    setPresetFeedback((current) => {
+      const next = { ...current }
+      groupsToClear.forEach((presetGroup) => {
+        delete next[presetGroup]
+      })
+      next[group] = { id, phase: 'flashing', sequence }
+      return next
+    })
+    presetTimersRef.current[group] = window.setTimeout(() => {
+      setPresetFeedback((current) => {
+        const activeFeedback = current[group]
+        if (
+          activeFeedback?.id !== id ||
+          activeFeedback.sequence !== sequence
+        ) {
+          return current
+        }
+        return {
+          ...current,
+          [group]: { ...activeFeedback, phase: 'settled' },
+        }
+      })
+      delete presetTimersRef.current[group]
+    }, 5000)
+  }
+
+  const presetFeedbackClass = (
+    group: PresetGroup,
+    id: string,
+    matchesPreset: boolean,
+  ) => {
+    const feedback = presetFeedback[group]
+    if (!matchesPreset || feedback?.id !== id) return ''
+    if (feedback.phase === 'settled') return 'preset-feedback-settled'
+    return feedback.sequence % 2 === 0
+      ? 'preset-feedback-flash-b'
+      : 'preset-feedback-flash-a'
+  }
+
+  useEffect(
+    () => () => {
+      Object.values(presetTimersRef.current).forEach((timerId) => {
+        if (timerId !== undefined) window.clearTimeout(timerId)
+      })
+    },
+    [],
+  )
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -65,6 +195,7 @@ export function ExerciseFormSheet({
       timerSeconds: Math.max(1, Math.min(600, Math.round(timerSeconds))),
       repeatCount: Math.max(1, Math.round(repeatCount)),
       changeSeconds,
+      transitionLabel,
     }
     close(() => onSave(draft))
   }
@@ -82,7 +213,7 @@ export function ExerciseFormSheet({
       }}
     >
       <div
-        className={`max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] sm:rounded-[var(--theme-radius-xl)] safe-bottom ${
+        className={`max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] sm:rounded-[var(--theme-radius-xl)] safe-bottom-sheet ${
           isClosing ? 'popup-panel-exit' : 'popup-panel-enter'
         }`}
       >
@@ -150,7 +281,10 @@ export function ExerciseFormSheet({
                     key={value}
                     type="button"
                     aria-pressed={mode === value}
-                    onClick={() => setMode(value)}
+                    onClick={() => {
+                      clearPresetFeedback(...PRESET_GROUPS)
+                      setMode(value)
+                    }}
                     className={`min-h-10 rounded-[var(--theme-radius-sm)] px-3 text-sm font-semibold transition-colors ${
                       mode === value
                         ? 'bg-accent text-text-on-accent shadow-sm'
@@ -238,12 +372,16 @@ export function ExerciseFormSheet({
                         <button
                           key={step}
                           type="button"
-                          onClick={() => setWeightStep(step)}
-                          className={`min-h-11 rounded-[var(--theme-radius-sm)] border text-xs font-semibold tabular-nums ${
-                            weightStep === step
-                              ? 'border-accent bg-accent-soft text-accent'
-                              : 'border-border-default bg-elevated text-text-secondary'
-                          }`}
+                          aria-pressed={weightStep === step}
+                          onClick={() => {
+                            setWeightStep(step)
+                            activatePreset('weightStep', String(step))
+                          }}
+                          className={`min-h-11 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated text-xs font-semibold tabular-nums text-text-secondary transition-colors ${presetFeedbackClass(
+                            'weightStep',
+                            String(step),
+                            weightStep === step,
+                          )}`}
                         >
                           {step}
                         </button>
@@ -255,8 +393,50 @@ export function ExerciseFormSheet({
             ) : (
               <>
                 <div>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                    Preset intervalli
+                  </p>
+                  <div className="grid gap-2">
+                    {INTERVAL_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        data-feedback="tap"
+                        aria-pressed={
+                          timerSeconds === preset.timerSeconds &&
+                          changeSeconds === preset.changeSeconds &&
+                          repeatCount === preset.repeatCount &&
+                          transitionLabel === preset.transitionLabel
+                        }
+                        onClick={() => {
+                          setTimerSeconds(preset.timerSeconds)
+                          setChangeSeconds(preset.changeSeconds)
+                          setRepeatCount(preset.repeatCount)
+                          setTransitionLabel(preset.transitionLabel)
+                          activatePreset('interval', preset.label, [
+                            'timer',
+                            'change',
+                            'transition',
+                          ])
+                        }}
+                        className={`min-h-11 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated px-3 text-left text-xs font-semibold text-text-secondary transition-colors ${presetFeedbackClass(
+                          'interval',
+                          preset.label,
+                          timerSeconds === preset.timerSeconds &&
+                            changeSeconds === preset.changeSeconds &&
+                            repeatCount === preset.repeatCount &&
+                            transitionLabel === preset.transitionLabel,
+                        )}`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
                   <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                    Timer (secondi)
+                    Durata lavoro (secondi)
                   </label>
                   <div className="grid grid-cols-3 gap-2">
                     {TIMER_PRESETS.map((seconds) => (
@@ -264,12 +444,15 @@ export function ExerciseFormSheet({
                         key={seconds}
                         type="button"
                         aria-pressed={timerSeconds === seconds}
-                        onClick={() => setTimerSeconds(seconds)}
-                        className={`min-h-10 rounded-[var(--theme-radius-sm)] border text-xs font-semibold ${
-                          timerSeconds === seconds
-                            ? 'border-accent bg-accent-soft text-accent'
-                            : 'border-border-default bg-elevated text-text-secondary'
-                        }`}
+                        onClick={() => {
+                          setTimerSeconds(seconds)
+                          activatePreset('timer', String(seconds), ['interval'])
+                        }}
+                        className={`min-h-10 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated text-xs font-semibold text-text-secondary transition-colors ${presetFeedbackClass(
+                          'timer',
+                          String(seconds),
+                          timerSeconds === seconds,
+                        )}`}
                       >
                         {seconds}s
                       </button>
@@ -280,8 +463,11 @@ export function ExerciseFormSheet({
                       min={1}
                       max={600}
                       value={timerSeconds}
-                      onChange={(e) => setTimerSeconds(Number(e.target.value))}
-                      aria-label="Durata timer in secondi"
+                      onChange={(e) => {
+                        clearPresetFeedback('timer', 'interval')
+                        setTimerSeconds(Number(e.target.value))
+                      }}
+                      aria-label="Durata lavoro in secondi"
                       className="min-h-10 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated px-2 text-center text-xs font-semibold text-text-primary tabular-nums focus:border-accent focus:outline-none"
                     />
                   </div>
@@ -290,27 +476,31 @@ export function ExerciseFormSheet({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                      Ripeti
+                      Numero di round
                     </label>
                     <div className="flex min-h-11 items-center justify-between rounded-[var(--theme-radius-md)] border border-border-default bg-elevated p-1">
                       <button
                         type="button"
                         aria-label="Diminuisci ripetizioni timer"
                         disabled={repeatCount <= 1}
-                        onClick={() =>
+                        onClick={() => {
+                          clearPresetFeedback('interval')
                           setRepeatCount((current) => Math.max(1, current - 1))
-                        }
+                        }}
                         className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
                       >
                         <Minus className="h-4 w-4" />
                       </button>
                       <span className="text-base font-bold text-text-primary tabular-nums">
-                        × {repeatCount}
+                        {repeatCount}
                       </span>
                       <button
                         type="button"
                         aria-label="Aumenta ripetizioni timer"
-                        onClick={() => setRepeatCount((current) => current + 1)}
+                        onClick={() => {
+                          clearPresetFeedback('interval')
+                          setRepeatCount((current) => current + 1)
+                        }}
                         className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary"
                       >
                         <Plus className="h-4 w-4" />
@@ -320,7 +510,7 @@ export function ExerciseFormSheet({
 
                   <fieldset>
                     <legend className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                      Cambio prima del timer
+                      Transizione round
                     </legend>
                     <div className="grid grid-cols-3 gap-1">
                       {CHANGE_PRESETS.map((seconds) => (
@@ -328,37 +518,99 @@ export function ExerciseFormSheet({
                           key={seconds}
                           type="button"
                           aria-pressed={changeSeconds === seconds}
-                          onClick={() => setChangeSeconds(seconds)}
-                          className={`min-h-11 rounded-[var(--theme-radius-sm)] border px-1 text-xs font-semibold ${
-                            changeSeconds === seconds
-                              ? 'border-accent bg-accent-soft text-accent'
-                              : 'border-border-default bg-elevated text-text-secondary'
-                          }`}
+                          onClick={() => {
+                            setChangeSeconds(seconds)
+                            activatePreset('change', String(seconds), [
+                              'interval',
+                              'transition',
+                            ])
+                          }}
+                          className={`min-h-11 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated px-1 text-xs font-semibold text-text-secondary transition-colors ${presetFeedbackClass(
+                            'change',
+                            String(seconds),
+                            changeSeconds === seconds,
+                          )}`}
                         >
-                          {seconds === 0 ? 'No' : `+${seconds}s`}
+                          {seconds === 0 ? 'No' : `${seconds}s`}
                         </button>
                       ))}
                     </div>
                   </fieldset>
+                </div>
+
+                {changeSeconds > 0 ? (
+                  <fieldset>
+                    <legend className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                      Tipo di transizione
+                    </legend>
+                    <div className="grid grid-cols-2 gap-2">
+                      {([
+                        ['change', 'Cambio lato'],
+                        ['rest', 'Recupero'],
+                      ] as const).map(([value, label]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          data-feedback="tap"
+                          aria-pressed={transitionLabel === value}
+                          onClick={() => {
+                            setTransitionLabel(value)
+                            activatePreset('transition', value, ['interval'])
+                          }}
+                          className={`min-h-11 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated px-2 text-xs font-semibold text-text-secondary transition-colors ${presetFeedbackClass(
+                            'transition',
+                            value,
+                            transitionLabel === value,
+                          )}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                ) : null}
+
+                <div
+                  aria-live="polite"
+                  className="rounded-[var(--theme-radius-sm)] border border-accent-border bg-accent-soft px-3 py-2.5 text-xs text-text-primary"
+                >
+                  <p className="font-semibold">
+                    {previewRepeatCount} round × {previewTimerSeconds}s lavoro
+                    {previewRepeatCount > 1 && previewChangeSeconds > 0
+                      ? ` + ${previewChangeSeconds}s ${
+                          transitionLabel === 'rest' ? 'recupero' : 'cambio lato'
+                        } tra i round`
+                      : ''}
+                    {' = Totale '}
+                    {formatSeconds(totalIntervalSeconds)}
+                  </p>
+                  <p className="mt-1 text-text-secondary">
+                    Il primo round parte subito; la transizione avviene solo tra
+                    i round, non dopo l’ultimo.
+                  </p>
                 </div>
               </>
             )}
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                Riposo a fine serie (secondi)
+                Recupero dopo l’esercizio (secondi)
               </label>
               <div className="grid grid-cols-5 gap-2">
                 {REST_PRESETS.map((sec) => (
                   <button
                     key={sec}
                     type="button"
-                    onClick={() => setRestSeconds(sec)}
-                    className={`min-h-10 rounded-[var(--theme-radius-sm)] border text-xs font-semibold ${
-                      restSeconds === sec
-                        ? 'border-accent bg-accent-soft text-accent'
-                        : 'border-border-default bg-elevated text-text-secondary'
-                    }`}
+                    aria-pressed={restSeconds === sec}
+                    onClick={() => {
+                      setRestSeconds(sec)
+                      activatePreset('rest', String(sec))
+                    }}
+                    className={`min-h-10 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated text-xs font-semibold text-text-secondary transition-colors ${presetFeedbackClass(
+                      'rest',
+                      String(sec),
+                      restSeconds === sec,
+                    )}`}
                   >
                     {sec}s
                   </button>
@@ -369,7 +621,10 @@ export function ExerciseFormSheet({
                   min={10}
                   max={600}
                   value={restSeconds}
-                  onChange={(e) => setRestSeconds(Number(e.target.value))}
+                  onChange={(e) => {
+                    clearPresetFeedback('rest')
+                    setRestSeconds(Number(e.target.value))
+                  }}
                   aria-label="Riposo personalizzato in secondi"
                   className="min-h-10 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated px-2 text-center text-xs font-semibold text-text-primary tabular-nums focus:border-accent focus:outline-none"
                 />

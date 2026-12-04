@@ -104,7 +104,7 @@ export function HomeView({
                 {activeWorkout.planName}
               </h2>
               <p className="mt-0.5 text-xs text-text-secondary tabular-nums">
-                {activeProgress.completedSets} / {activeProgress.totalSets} serie completate
+                {activeProgress.completedSets} / {activeProgress.totalSets} completati
               </p>
             </div>
 
@@ -180,10 +180,21 @@ export function HomeView({
             {plans.map((plan) => {
               const lastDate = getPlanLastSessionDate(plan.id)
               const totalSets = plan.exercises.reduce(
-                (acc, ex) =>
-                  acc + (ex.mode === 'timed' ? ex.repeatCount ?? ex.sets : ex.sets),
+                (acc, ex) => acc + (ex.mode === 'timed' ? 0 : ex.sets),
                 0,
               )
+              const totalRounds = plan.exercises.reduce(
+                (acc, ex) =>
+                  acc + (ex.mode === 'timed' ? ex.repeatCount ?? ex.sets : 0),
+                0,
+              )
+              const workloadSummary =
+                [
+                  totalSets > 0 ? `${totalSets} serie` : null,
+                  totalRounds > 0 ? `${totalRounds} round` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || '0 serie'
               const isCurrentActive = activeWorkout?.planId === plan.id
 
               return (
@@ -215,7 +226,7 @@ export function HomeView({
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-xs text-text-muted">
                       <span className="inline-flex items-center gap-1">
                         <Dumbbell className="h-3.5 w-3.5" />
-                        {plan.exercises.length} esercizi · {totalSets} serie
+                        {plan.exercises.length} esercizi · {workloadSummary}
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 font-medium ${
@@ -296,7 +307,11 @@ export function HomeView({
 
               const { session } = entry
               const completedSets = session.exercises.reduce(
-                (acc, ex) => acc + ex.sets.length,
+                (acc, ex) => acc + (ex.mode === 'timed' ? 0 : ex.sets.length),
+                0,
+              )
+              const completedRounds = session.exercises.reduce(
+                (acc, ex) => acc + (ex.mode === 'timed' ? ex.sets.length : 0),
                 0,
               )
               const totalVolume = Math.round(
@@ -329,7 +344,8 @@ export function HomeView({
                         <Clock className="h-3 w-3 text-text-muted" />
                         {formatDurationMinutes(session.startedAt, session.completedAt)}
                       </span>
-                      <span>{completedSets} serie</span>
+                      {completedSets > 0 ? <span>{completedSets} serie</span> : null}
+                      {completedRounds > 0 ? <span>{completedRounds} round</span> : null}
                       <span>{totalVolume.toLocaleString('it-IT')} kg</span>
                     </div>
                   </div>

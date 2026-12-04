@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   History,
   Minus,
@@ -13,7 +14,6 @@ import {
   RotateCcw,
   StickyNote,
   Undo2,
-  X,
 } from 'lucide-react'
 import type {
   ExerciseSessionLog,
@@ -21,7 +21,11 @@ import type {
 } from '../../types/workout'
 import { formatSeconds, formatShortDate } from '../../utils/date'
 import { formatWeight, type LastExerciseRecord } from '../../utils/workoutHelpers'
-import { playTimerFinishedSound } from '../../utils/audio'
+import {
+  playFeedbackSound,
+  playTimerFinishedSound,
+  triggerHaptic,
+} from '../../utils/audio'
 import { usePopupTransition } from '../../hooks/usePopupTransition'
 
 type TimerPhase = 'change' | 'timer'
@@ -30,6 +34,7 @@ interface TimerDisplay {
   key: string
   phase: TimerPhase
   remainingSeconds: number
+  durationSeconds: number
   isPaused: boolean
   isComplete: boolean
   hasStarted: boolean
@@ -52,9 +57,6 @@ function TimerPopup({ onClose, children }: TimerPopupProps) {
       className={`fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4 backdrop-blur-xs ${
         isClosing ? 'popup-backdrop-exit' : 'popup-backdrop-enter'
       }`}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) close()
-      }}
     >
       <section
         role="dialog"
@@ -66,11 +68,13 @@ function TimerPopup({ onClose, children }: TimerPopupProps) {
       >
         <button
           type="button"
+          data-feedback="step"
           onClick={() => close()}
-          aria-label="Chiudi timer"
-          className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-interactive text-text-secondary active:scale-95"
+          aria-label="Riduci timer"
+          className="absolute right-3 top-3 flex min-h-11 items-center gap-1.5 rounded-full bg-interactive px-3 text-xs font-semibold text-text-secondary active:scale-95"
         >
-          <X className="h-4 w-4" />
+          <ChevronDown className="h-4 w-4" />
+          Riduci
         </button>
         {children}
       </section>
@@ -83,6 +87,7 @@ interface ExerciseCardProps {
   exercise: ExerciseSessionLog
   exerciseIndex: number
   isActive: boolean
+  openTimerRequest: number
   canRestoreTimedExercise?: boolean
   cardRef?: (el: HTMLElement | null) => void
   lastRecord: LastExerciseRecord | null
@@ -108,6 +113,7 @@ export function ExerciseCard({
   exercise,
   exerciseIndex,
   isActive,
+  openTimerRequest,
   canRestoreTimedExercise = false,
   cardRef,
   lastRecord,
@@ -128,11 +134,16 @@ export function ExerciseCard({
     field: 'weight' | 'reps'
     draft: string
   } | null>(null)
-  const [isTimerPopupOpen, setIsTimerPopupOpen] = useState(false)
+  const [timerPopupState, setTimerPopupState] = useState({
+    isOpen: false,
+    request: openTimerRequest,
+  })
+  const [pendingAutoStartKey, setPendingAutoStartKey] = useState('')
   const [timerDisplay, setTimerDisplay] = useState<TimerDisplay>({
     key: '',
     phase: 'timer',
     remainingSeconds: 0,
+    durationSeconds: 0,
     isPaused: true,
     isComplete: false,
     hasStarted: false,
@@ -142,13 +153,17 @@ export function ExerciseCard({
   const timedExerciseStartRef = useRef(onTimedExerciseStart)
   const timedSetCompleteRef = useRef(onCompleteTimedSet)
   const timerDisplayChangeRef = useRef(onTimerDisplayChange)
-  const closeTimerPopup = useCallback(() => setIsTimerPopupOpen(false), [])
+  const closeTimerPopup = useCallback(
+    () => setTimerPopupState({ isOpen: false, request: openTimerRequest }),
+    [openTimerRequest],
+  )
   const updateTimerSession = useCallback((session: TimerSession) => {
     timerSessionRef.current = session
     setTimerDisplay({
       key: session.key,
       phase: session.phase,
       remainingSeconds: session.remainingSeconds,
+      durationSeconds: session.durationSeconds,
       isPaused: session.isPaused,
       isComplete: session.isComplete,
       hasStarted: session.hasStarted,
@@ -162,6 +177,10 @@ export function ExerciseCard({
   const activeSetIndex = nextSetIndex >= 0 ? nextSetIndex : Math.max(0, totalSets - 1)
   const currentSet = exercise.sets[activeSetIndex]
   const isTimed = exercise.mode === 'timed'
+  const isTimerPopupOpen =
+    isActive &&
+    isTimed &&
+    (timerPopupState.isOpen || timerPopupState.request !== openTimerRequest)
   const timerKey = currentSet
     ? `${exercise.exerciseId}:${exerciseIndex}:${currentSet.setNumber}:${currentSet.completed ? 'complete' : 'active'}`
     : ''
@@ -177,21 +196,27 @@ export function ExerciseCard({
 
     const timerSeconds = Math.max(1, Math.round(exercise.timerSeconds ?? 30))
     const changeSeconds = Math.max(0, Math.round(exercise.changeSeconds ?? 0))
-    const phase: TimerPhase = changeSeconds > 0 ? 'change' : 'timer'
-    const initialSeconds = phase === 'change' ? changeSeconds : timerSeconds
     const shouldAutoStart = autoStartNextRepeatRef.current
+    const phase: TimerPhase =
+      shouldAutoStart && changeSeconds > 0 ? 'change' : 'timer'
+    const initialSeconds = phase === 'change' ? changeSeconds : timerSeconds
     autoStartNextRepeatRef.current = false
-    timerSessionRef.current = {
+    updateTimerSession({
       key: timerKey,
       phase,
       endsAt: shouldAutoStart ? Date.now() + initialSeconds * 1000 : null,
       remainingSeconds: initialSeconds,
+      durationSeconds: initialSeconds,
       isPaused: !shouldAutoStart,
       isComplete: false,
       hasStarted: shouldAutoStart,
-    }
+    })
 
     timedExerciseStartRef.current()
+    if (shouldAutoStart && phase === 'timer') {
+      playFeedbackSound('success')
+      triggerHaptic([20, 25, 20])
+    }
 
     const updateTimer = () => {
       const current = timerSessionRef.current
@@ -217,16 +242,27 @@ export function ExerciseCard({
       if (current.phase === 'change') {
         updateTimerSession({
           ...current,
-          key: timerKey,
           phase: 'timer',
           endsAt: Date.now() + timerSeconds * 1000,
           remainingSeconds: timerSeconds,
+          durationSeconds: timerSeconds,
           isPaused: false,
         })
+        playFeedbackSound('success')
+        triggerHaptic([20, 25, 20])
         return
       }
 
-      autoStartNextRepeatRef.current = completedCount + 1 < totalSets
+      const nextRound = exercise.sets
+        .slice(activeSetIndex + 1)
+        .find((set) => !set.completed)
+      const hasNextRound = nextRound !== undefined
+      autoStartNextRepeatRef.current = hasNextRound
+      setPendingAutoStartKey(
+        hasNextRound && nextRound
+          ? `${exercise.exerciseId}:${exerciseIndex}:${nextRound.setNumber}:active`
+          : '',
+      )
       updateTimerSession({
         ...current,
         endsAt: null,
@@ -235,7 +271,15 @@ export function ExerciseCard({
         isComplete: true,
       })
       timedSetCompleteRef.current(exerciseIndex)
-      playTimerFinishedSound()
+      if (hasNextRound) {
+        if (changeSeconds > 0) {
+          playFeedbackSound('step')
+          triggerHaptic(15)
+        }
+      } else {
+        playTimerFinishedSound()
+        triggerHaptic([70, 40, 70])
+      }
     }
 
     updateTimer()
@@ -254,26 +298,30 @@ export function ExerciseCard({
     }
   }, [
     allCompleted,
+    activeSetIndex,
     currentSet,
     exercise.changeSeconds,
+    exercise.exerciseId,
+    exercise.sets,
     exercise.timerSeconds,
     exerciseIndex,
     isActive,
     isTimed,
-    completedCount,
-    totalSets,
     timerKey,
     updateTimerSession,
   ])
 
-  const initialSeconds =
+  const startsWithChange =
+    pendingAutoStartKey === timerKey &&
+    timerDisplay.key !== timerKey &&
     (exercise.changeSeconds ?? 0) > 0
-      ? exercise.changeSeconds ?? 0
-      : exercise.timerSeconds ?? 30
+  const initialSeconds = startsWithChange
+    ? exercise.changeSeconds ?? 0
+    : exercise.timerSeconds ?? 30
   const displayedTimerPhase =
     timerDisplay.key === timerKey
       ? timerDisplay.phase
-      : (exercise.changeSeconds ?? 0) > 0
+      : startsWithChange
         ? 'change'
         : 'timer'
   const displayedRemainingSeconds = allCompleted
@@ -282,10 +330,16 @@ export function ExerciseCard({
       ? timerDisplay.remainingSeconds
       : initialSeconds
   const displayedTimerPaused =
-    allCompleted || timerDisplay.key !== timerKey || timerDisplay.isPaused
+    allCompleted ||
+    (timerDisplay.key !== timerKey
+      ? pendingAutoStartKey !== timerKey
+      : timerDisplay.isPaused)
 
   useEffect(() => {
     if (!isActive || !isTimed || !currentSet) return
+    const roundNumber = allCompleted
+      ? totalSets
+      : Math.min(activeSetIndex + 1, totalSets)
     timerDisplayChangeRef.current({
       exerciseId: exercise.exerciseId,
       exerciseName: exercise.exerciseName,
@@ -293,8 +347,13 @@ export function ExerciseCard({
       remainingSeconds: displayedRemainingSeconds,
       isPaused: displayedTimerPaused,
       isCompleted: allCompleted,
+      isPopupOpen: isTimerPopupOpen,
+      roundNumber,
+      totalRounds: totalSets,
+      transitionLabel: exercise.transitionLabel ?? 'change',
     })
   }, [
+    activeSetIndex,
     allCompleted,
     currentSet,
     displayedRemainingSeconds,
@@ -302,8 +361,12 @@ export function ExerciseCard({
     displayedTimerPhase,
     exercise.exerciseId,
     exercise.exerciseName,
+    exercise.transitionLabel,
     isActive,
     isTimed,
+    isTimerPopupOpen,
+    pendingAutoStartKey,
+    totalSets,
   ])
 
   if (!currentSet) return null
@@ -407,6 +470,31 @@ export function ExerciseCard({
     const remainingSeconds = displayedRemainingSeconds
     const timerPhase = displayedTimerPhase
     const isTimerPaused = displayedTimerPaused
+    const transitionName =
+      exercise.transitionLabel === 'rest' ? 'recupero intervallo' : 'cambio lato'
+    const phaseDurationSeconds =
+      timerDisplay.key === timerKey
+        ? timerDisplay.durationSeconds
+        : initialSeconds
+    const phaseProgress = Math.max(
+      0,
+      Math.min(
+        100,
+        phaseDurationSeconds > 0
+          ? ((phaseDurationSeconds - remainingSeconds) / phaseDurationSeconds) *
+              100
+          : 0,
+      ),
+    )
+    const nextActionText = allCompleted
+      ? 'Tutti i round sono stati completati'
+      : timerPhase === 'change'
+        ? `Dopo: Lavoro · Round ${activeSetIndex + 1} (${exercise.timerSeconds ?? 30}s)`
+        : activeSetIndex + 1 < totalSets
+          ? (exercise.changeSeconds ?? 0) > 0
+            ? `Dopo questo round: ${transitionName} (${exercise.changeSeconds}s)`
+            : `Prossimo: Lavoro · Round ${activeSetIndex + 2} (${exercise.timerSeconds ?? 30}s)`
+          : 'Ultimo round'
     const hasStarted =
       timerDisplay.key === timerKey && timerDisplay.hasStarted
 
@@ -448,19 +536,73 @@ export function ExerciseCard({
         ...current,
         endsAt: current.isPaused ? null : Date.now() + nextRemaining * 1000,
         remainingSeconds: nextRemaining,
+        durationSeconds: Math.max(current.durationSeconds, nextRemaining),
       })
     }
 
     const skipCurrentRepeat = () => {
-      autoStartNextRepeatRef.current = completedCount + 1 < totalSets
+      const nextRound = exercise.sets
+        .slice(activeSetIndex + 1)
+        .find((set) => !set.completed)
+      autoStartNextRepeatRef.current = nextRound !== undefined
+      setPendingAutoStartKey(
+        nextRound
+          ? `${exercise.exerciseId}:${exerciseIndex}:${nextRound.setNumber}:active`
+          : '',
+      )
       onCompleteTimedSet(exerciseIndex)
     }
 
     const timerContent = (
       <div className="space-y-5">
+        <div className="space-y-2">
+          <div
+            role="progressbar"
+            aria-label={`Avanzamento fase ${Math.round(phaseProgress)}%`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(phaseProgress)}
+            className="h-2.5 w-full overflow-hidden rounded-full bg-interactive"
+          >
+            <div
+              className={`h-full rounded-full transition-[width] duration-300 ${
+                allCompleted
+                  ? 'bg-accent'
+                  : timerPhase === 'change'
+                    ? 'bg-warning'
+                    : 'bg-accent'
+              }`}
+              style={{ width: `${phaseProgress}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={`rounded-full px-3 py-1.5 text-sm font-extrabold uppercase tracking-wider ${
+                allCompleted
+                  ? 'bg-accent-soft text-accent'
+                  : timerPhase === 'change'
+                    ? 'bg-warning-soft text-warning'
+                    : 'bg-accent-soft text-accent'
+              }`}
+            >
+              {allCompleted
+                ? 'Completato'
+                : timerPhase === 'change'
+                  ? transitionName
+                  : 'Lavoro'}
+            </span>
+            <span className="text-sm font-bold tabular-nums text-text-primary">
+              Round {allCompleted ? totalSets : activeSetIndex + 1} di {totalSets}
+            </span>
+          </div>
+          <p className="text-center text-xs font-medium text-text-secondary">
+            {nextActionText}
+          </p>
+        </div>
+
         <div
           role="progressbar"
-          aria-label={`Progresso intervalli ${exercise.exerciseName}`}
+          aria-label={`Round completati ${exercise.exerciseName}`}
           aria-valuemin={0}
           aria-valuemax={totalSets}
           aria-valuenow={completedCount}
@@ -487,28 +629,27 @@ export function ExerciseCard({
           <h2 className="mb-1 text-center text-2xl font-bold uppercase tracking-wide text-text-primary">
             {exercise.exerciseName}
           </h2>
-          {allCompleted ? (
-            <p className="mb-1 text-center text-sm font-bold uppercase tracking-wide text-accent">
-              ESERCIZIO COMPLETATO
-            </p>
-          ) : null}
           <div className="flex flex-col items-center">
             <p
               role="timer"
               aria-live="off"
-              aria-label={`${exercise.exerciseName}: ${timerPhase === 'change' ? 'cambio' : 'timer'}, ${formatSeconds(remainingSeconds)}`}
+              aria-label={`${exercise.exerciseName}: ${timerPhase === 'change' ? transitionName : 'lavoro'}, ${formatSeconds(remainingSeconds)}`}
               className={`py-4 text-center text-[clamp(3.5rem,12vh,5.5rem)] font-bold leading-none tracking-tight tabular-nums ${
                 allCompleted
                   ? 'text-accent'
                   : timerPhase === 'change'
-                    ? 'text-danger'
+                    ? 'text-warning'
                     : 'text-accent'
               }`}
             >
               {formatSeconds(remainingSeconds)}
             </p>
-            <p className="text-center text-base font-semibold text-white">
-              ripetizione numero {allCompleted ? totalSets : activeSetIndex + 1}
+            <p className="text-center text-base font-semibold text-text-primary">
+              {allCompleted
+                ? 'Esercizio completato'
+                : timerPhase === 'change'
+                  ? `Preparati per il round ${activeSetIndex + 1}`
+                  : `Round ${activeSetIndex + 1} di ${totalSets}`}
             </p>
             {allCompleted && canRestoreTimedExercise ? (
               <button
@@ -615,7 +756,7 @@ export function ExerciseCard({
               <p className="mt-0.5 text-xs text-text-secondary tabular-nums">
                 {allCompleted
                   ? `Completato · ${completedCount}/${totalSets} ripetizioni`
-                  : `${completedCount}/${totalSets} ripetizioni · ${exercise.timerSeconds ?? 30}s`}
+                    : `${completedCount}/${totalSets} round · ${exercise.timerSeconds ?? 30}s lavoro`}
               </p>
             </div>
             <span
@@ -645,6 +786,7 @@ export function ExerciseCard({
 
           <button
             type="button"
+            data-feedback="step"
             onClick={() => {
               if (allCompleted) {
                 if (canRestoreTimedExercise) {
@@ -654,7 +796,7 @@ export function ExerciseCard({
                 }
                 return
               }
-              setIsTimerPopupOpen(true)
+              setTimerPopupState({ isOpen: true, request: openTimerRequest })
               if (!hasStarted) toggleTimer()
             }}
             className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] bg-accent px-4 py-3 text-sm font-bold text-text-on-accent shadow-sm active:scale-[0.98]"
@@ -672,7 +814,7 @@ export function ExerciseCard({
               ? canRestoreTimedExercise
                 ? 'Ripristina esercizio'
                 : 'Termina esercizio'
-              : hasStarted
+              :               hasStarted
                 ? 'Apri timer'
                 : 'Inizia esercizio'}
           </button>

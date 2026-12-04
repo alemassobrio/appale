@@ -24,6 +24,7 @@ interface WorkoutViewProps {
   wakeLockSupported: boolean
   wakeLockEnabled: boolean
   wakeLockActive: boolean
+  openTimedTimerRequest: number
   onToggleWakeLock: () => void
   onStartPlan: (planId: string) => void
   onUpdateSet: (
@@ -77,6 +78,7 @@ export function WorkoutView({
   wakeLockSupported,
   wakeLockEnabled,
   wakeLockActive,
+  openTimedTimerRequest,
   onToggleWakeLock,
   onStartPlan,
   onUpdateSet,
@@ -254,6 +256,7 @@ export function WorkoutView({
       exercise={exercise}
       exerciseIndex={exerciseIndex}
       isActive={exerciseIndex === activeExerciseIndex}
+      openTimerRequest={openTimedTimerRequest}
       canRestoreTimedExercise={
         timedExerciseFlow.sessionId === activeWorkout.sessionId &&
         timedExerciseFlow.restorableIds.includes(exercise.exerciseId)
@@ -295,7 +298,7 @@ export function WorkoutView({
           <div className="flex items-center gap-4 text-xs tabular-nums">
             <div>
               <span className="block text-[10px] uppercase tracking-wider text-text-muted">
-                Serie
+                Completati
               </span>
               <span className="text-sm font-bold text-text-primary">
                 {progress.completedSets}/{progress.totalSets}
