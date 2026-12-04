@@ -134,7 +134,7 @@ export function playTimerFinishedSound(): void {
       osc.frequency.setValueAtTime(freq, start)
 
       gain.gain.setValueAtTime(0.0001, start)
-      gain.gain.exponentialRampToValueAtTime(0.22, start + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.32, start + 0.02)
       gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.32)
 
       osc.connect(gain)

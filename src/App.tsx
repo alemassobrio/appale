@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import {
   CheckCircle2,
   ChevronRight,
+  MessageSquarePlus,
   Share2,
   SquareCheckBig,
   Timer,
@@ -310,7 +311,17 @@ export function App() {
       headerTitle={headerMeta.title}
       headerSubtitle={headerMeta.subtitle}
       headerRight={
-        <div className="flex items-center gap-2">
+        <div className="flex w-[11.25rem] shrink-0 items-center justify-between">
+          <a
+            href="https://docs.google.com/document/d/1mOdEiac9ir6KdoOGWGI4-FT-JEEJ5_2CP4tWbOxPV9M/edit?usp=sharing"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Invia un feedback o suggerisci un miglioramento"
+            className="flex h-9 items-center gap-1.5 rounded-full border border-accent-border bg-accent-soft px-3 text-[10px] font-bold tracking-wide text-accent transition-colors active:scale-95"
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            FEEDBACK
+          </a>
           {activeTab === 'manage' ? (
             <button
               type="button"

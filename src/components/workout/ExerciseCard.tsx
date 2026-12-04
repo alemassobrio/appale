@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { ReactNode } from 'react'
 import {
   Check,
   CheckCircle2,
@@ -11,6 +13,7 @@ import {
   RotateCcw,
   StickyNote,
   Undo2,
+  X,
 } from 'lucide-react'
 import type {
   ExerciseSessionLog,
@@ -19,6 +22,7 @@ import type {
 import { formatSeconds, formatShortDate } from '../../utils/date'
 import { formatWeight, type LastExerciseRecord } from '../../utils/workoutHelpers'
 import { playTimerFinishedSound } from '../../utils/audio'
+import { usePopupTransition } from '../../hooks/usePopupTransition'
 
 type TimerPhase = 'change' | 'timer'
 
@@ -35,11 +39,50 @@ interface TimerSession extends TimerDisplay {
   endsAt: number | null
 }
 
+interface TimerPopupProps {
+  onClose: () => void
+  children: ReactNode
+}
+
+function TimerPopup({ onClose, children }: TimerPopupProps) {
+  const { isClosing, close } = usePopupTransition(onClose)
+
+  return createPortal(
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4 backdrop-blur-xs ${
+        isClosing ? 'popup-backdrop-exit' : 'popup-backdrop-enter'
+      }`}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close()
+      }}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="Timer esercizio"
+        className={`relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-[var(--theme-radius-xl)] border border-border-default bg-surface px-4 pb-3 pt-14 shadow-[var(--theme-shadow-floating)] ${
+          isClosing ? 'popup-panel-exit' : 'popup-panel-enter'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => close()}
+          aria-label="Chiudi timer"
+          className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-interactive text-text-secondary active:scale-95"
+        >
+          <X className="h-4 w-4" />
+        </button>
+        {children}
+      </section>
+    </div>,
+    document.body,
+  )
+}
+
 interface ExerciseCardProps {
   exercise: ExerciseSessionLog
   exerciseIndex: number
   isActive: boolean
-  isFullScreenTimer?: boolean
   canRestoreTimedExercise?: boolean
   cardRef?: (el: HTMLElement | null) => void
   lastRecord: LastExerciseRecord | null
@@ -65,7 +108,6 @@ export function ExerciseCard({
   exercise,
   exerciseIndex,
   isActive,
-  isFullScreenTimer = false,
   canRestoreTimedExercise = false,
   cardRef,
   lastRecord,
@@ -86,6 +128,7 @@ export function ExerciseCard({
     field: 'weight' | 'reps'
     draft: string
   } | null>(null)
+  const [isTimerPopupOpen, setIsTimerPopupOpen] = useState(false)
   const [timerDisplay, setTimerDisplay] = useState<TimerDisplay>({
     key: '',
     phase: 'timer',
@@ -95,9 +138,11 @@ export function ExerciseCard({
     hasStarted: false,
   })
   const timerSessionRef = useRef<TimerSession | null>(null)
+  const autoStartNextRepeatRef = useRef(false)
   const timedExerciseStartRef = useRef(onTimedExerciseStart)
   const timedSetCompleteRef = useRef(onCompleteTimedSet)
   const timerDisplayChangeRef = useRef(onTimerDisplayChange)
+  const closeTimerPopup = useCallback(() => setIsTimerPopupOpen(false), [])
   const updateTimerSession = useCallback((session: TimerSession) => {
     timerSessionRef.current = session
     setTimerDisplay({
@@ -134,14 +179,16 @@ export function ExerciseCard({
     const changeSeconds = Math.max(0, Math.round(exercise.changeSeconds ?? 0))
     const phase: TimerPhase = changeSeconds > 0 ? 'change' : 'timer'
     const initialSeconds = phase === 'change' ? changeSeconds : timerSeconds
+    const shouldAutoStart = autoStartNextRepeatRef.current
+    autoStartNextRepeatRef.current = false
     timerSessionRef.current = {
       key: timerKey,
       phase,
-      endsAt: null,
+      endsAt: shouldAutoStart ? Date.now() + initialSeconds * 1000 : null,
       remainingSeconds: initialSeconds,
-      isPaused: true,
+      isPaused: !shouldAutoStart,
       isComplete: false,
-      hasStarted: false,
+      hasStarted: shouldAutoStart,
     }
 
     timedExerciseStartRef.current()
@@ -179,6 +226,7 @@ export function ExerciseCard({
         return
       }
 
+      autoStartNextRepeatRef.current = completedCount + 1 < totalSets
       updateTimerSession({
         ...current,
         endsAt: null,
@@ -212,6 +260,8 @@ export function ExerciseCard({
     exerciseIndex,
     isActive,
     isTimed,
+    completedCount,
+    totalSets,
     timerKey,
     updateTimerSession,
   ])
@@ -357,6 +407,8 @@ export function ExerciseCard({
     const remainingSeconds = displayedRemainingSeconds
     const timerPhase = displayedTimerPhase
     const isTimerPaused = displayedTimerPaused
+    const hasStarted =
+      timerDisplay.key === timerKey && timerDisplay.hasStarted
 
     const toggleTimer = () => {
       const current = timerSessionRef.current
@@ -391,7 +443,7 @@ export function ExerciseCard({
         current.isPaused || current.endsAt === null
           ? current.remainingSeconds
           : Math.max(0, Math.ceil((current.endsAt - Date.now()) / 1000))
-      const nextRemaining = remaining + seconds
+      const nextRemaining = Math.max(1, remaining + seconds)
       updateTimerSession({
         ...current,
         endsAt: current.isPaused ? null : Date.now() + nextRemaining * 1000,
@@ -399,15 +451,13 @@ export function ExerciseCard({
       })
     }
 
-    return (
-      <section
-        ref={cardRef}
-        className={`flex flex-col justify-between rounded-[var(--theme-radius-lg)] border border-accent-border bg-surface px-4 py-5 shadow-[var(--theme-shadow-card)] ring-1 ring-accent/20 ${
-          isFullScreenTimer
-            ? 'min-h-[calc(100dvh-10rem)]'
-            : 'min-h-44'
-        }`}
-      >
+    const skipCurrentRepeat = () => {
+      autoStartNextRepeatRef.current = completedCount + 1 < totalSets
+      onCompleteTimedSet(exerciseIndex)
+    }
+
+    const timerContent = (
+      <div className="space-y-5">
         <div
           role="progressbar"
           aria-label={`Progresso intervalli ${exercise.exerciseName}`}
@@ -434,24 +484,31 @@ export function ExerciseCard({
         </div>
 
         <div className="flex flex-col items-center">
-          <h2 className="mb-2 text-center text-xl font-bold text-text-primary">
+          <h2 className="mb-1 text-center text-2xl font-bold uppercase tracking-wide text-text-primary">
             {exercise.exerciseName}
           </h2>
           {allCompleted ? (
             <p className="mb-1 text-center text-sm font-bold uppercase tracking-wide text-accent">
-              ESERCIZIO COMPLETATO!
+              ESERCIZIO COMPLETATO
             </p>
           ) : null}
-          <div className="flex items-center justify-center gap-3">
+          <div className="flex flex-col items-center">
             <p
               role="timer"
               aria-live="off"
               aria-label={`${exercise.exerciseName}: ${timerPhase === 'change' ? 'cambio' : 'timer'}, ${formatSeconds(remainingSeconds)}`}
-              className={`py-8 text-center text-7xl font-bold tracking-tight tabular-nums sm:text-8xl ${
-                timerPhase === 'change' ? 'text-danger' : 'text-accent'
+              className={`py-4 text-center text-[clamp(3.5rem,12vh,5.5rem)] font-bold leading-none tracking-tight tabular-nums ${
+                allCompleted
+                  ? 'text-accent'
+                  : timerPhase === 'change'
+                    ? 'text-danger'
+                    : 'text-accent'
               }`}
             >
               {formatSeconds(remainingSeconds)}
+            </p>
+            <p className="text-center text-base font-semibold text-white">
+              ripetizione numero {allCompleted ? totalSets : activeSetIndex + 1}
             </p>
             {allCompleted && canRestoreTimedExercise ? (
               <button
@@ -493,26 +550,37 @@ export function ExerciseCard({
             </button>
 
             <div className="grid grid-cols-2 gap-3">
-              {[5, 10].map((seconds) => (
+              {[
+                { label: '-5', seconds: -5 },
+                { label: '+10', seconds: 10 },
+              ].map(({ label, seconds }) => (
                 <button
-                  key={seconds}
+                  key={label}
                   type="button"
                   onClick={() => addTimerSeconds(seconds)}
-                  className="flex min-h-12 items-center justify-center gap-1.5 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-3 text-sm font-semibold text-text-primary active:scale-[0.98]"
+                  className="flex min-h-12 w-full items-center justify-center gap-1.5 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-3 text-sm font-semibold text-text-primary active:scale-[0.98]"
                 >
-                  <Plus className="h-4 w-4" />
-                  {seconds} sec
+                  {seconds < 0 ? (
+                    <Minus className="h-4 w-4" />
+                  ) : (
+                    <Plus className="h-4 w-4" />
+                  )}
+                  {label} sec
                 </button>
               ))}
             </div>
 
             <button
               type="button"
-              onClick={() => onFinishTimedExercise(exerciseIndex)}
+              onClick={() =>
+                isTimerPaused
+                  ? onFinishTimedExercise(exerciseIndex)
+                  : skipCurrentRepeat()
+              }
               className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-4 py-2.5 text-sm font-semibold text-text-secondary active:scale-[0.98]"
             >
               <CheckCircle2 className="h-4 w-4" />
-              Termina esercizio
+              {isTimerPaused ? 'Termina esercizio' : 'Salta ripetizione'}
             </button>
           </div>
         ) : (
@@ -527,7 +595,93 @@ export function ExerciseCard({
             </button>
           </div>
         )}
-      </section>
+      </div>
+    )
+    return (
+      <>
+        <section
+          ref={cardRef}
+          className={`rounded-[var(--theme-radius-lg)] border p-4 shadow-[var(--theme-shadow-card)] ${
+            allCompleted
+              ? 'border-accent-border bg-accent-soft/40'
+              : 'border-border-default bg-surface'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="truncate text-base font-bold text-text-primary">
+                {exercise.exerciseName}
+              </h3>
+              <p className="mt-0.5 text-xs text-text-secondary tabular-nums">
+                {allCompleted
+                  ? `Completato · ${completedCount}/${totalSets} ripetizioni`
+                  : `${completedCount}/${totalSets} ripetizioni · ${exercise.timerSeconds ?? 30}s`}
+              </p>
+            </div>
+            <span
+              className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ${
+                allCompleted
+                  ? 'bg-accent-soft text-accent'
+                  : 'bg-interactive text-text-secondary'
+              }`}
+            >
+              {completedCount}/{totalSets}
+            </span>
+          </div>
+
+          <div
+            className="mt-3 flex gap-1.5"
+            aria-label={`Progresso ripetizioni ${completedCount} di ${totalSets}`}
+          >
+            {exercise.sets.map((set) => (
+              <span
+                key={set.setNumber}
+                className={`h-1.5 flex-1 rounded-full ${
+                  set.completed ? 'bg-accent' : 'bg-interactive'
+                }`}
+              />
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (allCompleted) {
+                if (canRestoreTimedExercise) {
+                  onRestoreTimedExercise(exerciseIndex)
+                } else {
+                  onFinishTimedExercise(exerciseIndex)
+                }
+                return
+              }
+              setIsTimerPopupOpen(true)
+              if (!hasStarted) toggleTimer()
+            }}
+            className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] bg-accent px-4 py-3 text-sm font-bold text-text-on-accent shadow-sm active:scale-[0.98]"
+          >
+            {allCompleted ? (
+              canRestoreTimedExercise ? (
+                <RotateCcw className="h-4 w-4" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" />
+              )
+            ) : (
+              <Play className="h-4 w-4" fill="currentColor" />
+            )}
+            {allCompleted
+              ? canRestoreTimedExercise
+                ? 'Ripristina esercizio'
+                : 'Termina esercizio'
+              : hasStarted
+                ? 'Apri timer'
+                : 'Inizia esercizio'}
+          </button>
+        </section>
+
+        {isTimerPopupOpen ? (
+          <TimerPopup onClose={closeTimerPopup}>{timerContent}</TimerPopup>
+        ) : null}
+      </>
     )
   }
 

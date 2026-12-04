@@ -102,8 +102,7 @@ export function WorkoutView({
   const [timedExerciseFlow, setTimedExerciseFlow] = useState<{
     sessionId: string
     restorableIds: string[]
-    dismissedIds: string[]
-  }>({ sessionId: '', restorableIds: [], dismissedIds: [] })
+  }>({ sessionId: '', restorableIds: [] })
 
   const cardRefs = useRef<Array<HTMLElement | null>>([])
   const sessionId = activeWorkout?.sessionId ?? null
@@ -216,15 +215,12 @@ export function WorkoutView({
         const flow =
           current.sessionId === activeWorkout.sessionId
             ? current
-            : { sessionId: activeWorkout.sessionId, restorableIds: [], dismissedIds: [] }
+            : { sessionId: activeWorkout.sessionId, restorableIds: [] }
         return {
           sessionId: activeWorkout.sessionId,
           restorableIds: flow.restorableIds.includes(exercise.exerciseId)
             ? flow.restorableIds
             : [...flow.restorableIds, exercise.exerciseId],
-          dismissedIds: flow.dismissedIds.includes(exercise.exerciseId)
-            ? flow.dismissedIds
-            : [...flow.dismissedIds, exercise.exerciseId],
         }
       })
     }
@@ -240,11 +236,10 @@ export function WorkoutView({
       const flow =
         current.sessionId === activeWorkout.sessionId
           ? current
-          : { sessionId: activeWorkout.sessionId, restorableIds: [], dismissedIds: [] }
+          : { sessionId: activeWorkout.sessionId, restorableIds: [] }
       return {
         sessionId: activeWorkout.sessionId,
         restorableIds: flow.restorableIds.filter((id) => id !== exercise.exerciseId),
-        dismissedIds: flow.dismissedIds.filter((id) => id !== exercise.exerciseId),
       }
     })
     onRestoreTimedExercise(exerciseIndex)
@@ -253,14 +248,12 @@ export function WorkoutView({
   const renderExerciseCard = (
     exercise: ActiveWorkout['exercises'][number],
     exerciseIndex: number,
-    isFullScreenTimer = false,
   ) => (
     <ExerciseCard
       key={`${exercise.exerciseId}-${exerciseIndex}`}
       exercise={exercise}
       exerciseIndex={exerciseIndex}
       isActive={exerciseIndex === activeExerciseIndex}
-      isFullScreenTimer={isFullScreenTimer}
       canRestoreTimedExercise={
         timedExerciseFlow.sessionId === activeWorkout.sessionId &&
         timedExerciseFlow.restorableIds.includes(exercise.exerciseId)
@@ -274,28 +267,6 @@ export function WorkoutView({
       )}
       onSelectExercise={(idx) => {
         setSelection({ sessionId: activeWorkout.sessionId, index: idx })
-        const selectedExercise = activeWorkout.exercises[idx]
-        if (
-          selectedExercise?.mode === 'timed' &&
-          selectedExercise.sets.every((set) => set.completed)
-        ) {
-          setTimedExerciseFlow((current) => {
-            const flow =
-              current.sessionId === activeWorkout.sessionId
-                ? current
-                : {
-                    sessionId: activeWorkout.sessionId,
-                    restorableIds: [],
-                    dismissedIds: [],
-                  }
-            return {
-              ...flow,
-              dismissedIds: flow.dismissedIds.filter(
-                (id) => id !== selectedExercise.exerciseId,
-              ),
-            }
-          })
-        }
         window.requestAnimationFrame(() => {
           cardRefs.current[idx]?.scrollIntoView({
             behavior: 'smooth',
@@ -315,22 +286,6 @@ export function WorkoutView({
       onRemoveSet={onRemoveSet}
     />
   )
-
-  const isTimedExerciseDismissed =
-    activeExercise?.mode === 'timed' &&
-    timedExerciseFlow.sessionId === activeWorkout.sessionId &&
-    timedExerciseFlow.dismissedIds.includes(activeExercise.exerciseId)
-  const isFullScreenTimer =
-    activeExercise?.mode === 'timed' &&
-    !(allExercisesDone && isTimedExerciseDismissed)
-
-  if (isFullScreenTimer && activeExercise) {
-    return (
-      <div className="-mt-4">
-        {renderExerciseCard(activeExercise, activeExerciseIndex, true)}
-      </div>
-    )
-  }
 
   return (
     <div className="space-y-4">
