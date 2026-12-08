@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { cloneTestPlans } from '../data/testPlans'
 import type {
   ActiveWorkout,
@@ -30,6 +30,11 @@ import {
 
 export type ExerciseDraft = Omit<Exercise, 'id'>
 
+export interface SavedExerciseSuggestion {
+  planId: string
+  exercise: Exercise
+}
+
 export function useWorkoutStore() {
   const [plans, setPlans] = useState<WorkoutPlan[]>(() =>
     readStorage<WorkoutPlan[]>(STORAGE_KEYS.PLANS, []),
@@ -42,6 +47,13 @@ export function useWorkoutStore() {
   )
   const [activeWorkout, setActiveWorkout] = useState<ActiveWorkout | null>(() =>
     loadActiveWorkout(),
+  )
+  const savedExerciseSuggestions = useMemo(
+    () =>
+      plans.flatMap((plan) =>
+        plan.exercises.map((exercise) => ({ planId: plan.id, exercise })),
+      ),
+    [plans],
   )
 
   useEffect(() => {
@@ -578,6 +590,7 @@ export function useWorkoutStore() {
 
   return {
     plans,
+    savedExerciseSuggestions,
     history,
     planImportNotices,
     activeWorkout,

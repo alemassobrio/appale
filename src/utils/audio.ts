@@ -1,3 +1,5 @@
+import { unlockSoundFiles } from './soundPlayer'
+
 let sharedAudioContext: AudioContext | null = null
 
 export type FeedbackKind = 'tap' | 'step' | 'success' | 'danger' | 'none'
@@ -25,6 +27,7 @@ function getAudioContext(): AudioContext | null {
  * audio playback for when the rest timer finishes asynchronously.
  */
 export function unlockAudio(): void {
+  unlockSoundFiles()
   const ctx = getAudioContext()
   if (!ctx) return
   if (ctx.state === 'suspended') {
@@ -111,41 +114,6 @@ export function playFeedbackSound(
   }
 
   scheduleFeedbackSound(ctx, kind)
-}
-
-export function playTimerFinishedSound(): void {
-  const ctx = getAudioContext()
-  if (!ctx) return
-
-  if (ctx.state === 'suspended') {
-    void ctx.resume().catch(() => {})
-  }
-
-  try {
-    const now = ctx.currentTime
-    const notes = [880, 1174.66, 1318.51] // A5 -> D6 -> E6 crisp chime
-
-    notes.forEach((freq, idx) => {
-      const start = now + idx * 0.14
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-
-      osc.type = 'sine'
-      osc.frequency.setValueAtTime(freq, start)
-
-      gain.gain.setValueAtTime(0.0001, start)
-      gain.gain.exponentialRampToValueAtTime(0.32, start + 0.02)
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.32)
-
-      osc.connect(gain)
-      gain.connect(ctx.destination)
-
-      osc.start(start)
-      osc.stop(start + 0.34)
-    })
-  } catch {
-    // Ignore audio synthesis errors
-  }
 }
 
 export function isVibrationSupported(): boolean {

@@ -46,9 +46,9 @@ export function App() {
   const [openTimedTimerRequest, setOpenTimedTimerRequest] = useState(0)
 
   const store = useWorkoutStore()
-  const restTimer = useRestTimer()
-  const wakeLock = useWakeLock()
   const feedback = useTapFeedback()
+  const restTimer = useRestTimer(feedback.soundEnabled)
+  const wakeLock = useWakeLock()
 
   const handleStartPlan = (planId: string) => {
     unlockAudio()
@@ -558,6 +558,7 @@ export function App() {
         >
           <ManagePlansView
             plans={store.plans}
+            savedExerciseSuggestions={store.savedExerciseSuggestions}
             selectionMode={planSelectionMode}
             selectedPlanIds={selectedPlanIds}
             highlightPlanIds={highlightPlanIds}
@@ -594,6 +595,8 @@ export function App() {
             hapticsEnabled={feedback.hapticsEnabled}
             vibrationSupported={feedback.vibrationSupported}
             onToggleSound={feedback.toggleSound}
+            onTestTimerEnd={feedback.testTimerEnd}
+            onTestSideChange={feedback.testSideChange}
             onToggleHaptics={feedback.toggleHaptics}
             onExportBackup={store.exportBackup}
             onImportBackup={store.importBackupFromJson}

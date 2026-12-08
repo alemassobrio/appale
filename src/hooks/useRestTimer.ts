@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RestTimerState } from '../types/workout'
-import { playTimerFinishedSound, triggerHaptic, unlockAudio } from '../utils/audio'
+import { triggerHaptic, unlockAudio } from '../utils/audio'
+import { playTimerEndSound } from '../utils/soundPlayer'
 import { loadRestTimer, removeStorage, STORAGE_KEYS, writeStorage } from '../utils/storage'
 
 const IDLE_STATE: RestTimerState = {
@@ -22,7 +23,7 @@ function computeRemainingSeconds(state: RestTimerState): number {
   return 0
 }
 
-export function useRestTimer() {
+export function useRestTimer(soundEnabled = true) {
   const [timer, setTimer] = useState<RestTimerState>(() => {
     const saved = loadRestTimer()
     if (!saved) return IDLE_STATE
@@ -59,9 +60,9 @@ export function useRestTimer() {
     }))
     setRemainingSeconds(0)
     setJustFinished(true)
-    playTimerFinishedSound()
+    if (soundEnabled) playTimerEndSound()
     triggerHaptic([180, 90, 180, 90, 260])
-  }, [])
+  }, [soundEnabled])
 
   const syncWithClock = useCallback(() => {
     if (!timer.isRunning || timer.isPaused || timer.endTime === null) {

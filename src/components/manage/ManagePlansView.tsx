@@ -19,7 +19,10 @@ import {
   StickyNote,
   Trash2,
 } from 'lucide-react'
-import type { ExerciseDraft } from '../../hooks/useWorkoutStore'
+import type {
+  ExerciseDraft,
+  SavedExerciseSuggestion,
+} from '../../hooks/useWorkoutStore'
 import { usePopupTransition } from '../../hooks/usePopupTransition'
 import type { Exercise, WorkoutPlan } from '../../types/workout'
 import { formatWeight } from '../../utils/workoutHelpers'
@@ -28,6 +31,7 @@ import { ExerciseFormSheet } from './ExerciseFormSheet'
 
 interface ManagePlansViewProps {
   plans: WorkoutPlan[]
+  savedExerciseSuggestions: SavedExerciseSuggestion[]
   selectionMode: boolean
   selectedPlanIds: string[]
   highlightPlanIds: string[]
@@ -56,6 +60,7 @@ interface ManagePlansViewProps {
 
 export function ManagePlansView({
   plans,
+  savedExerciseSuggestions,
   selectionMode,
   selectedPlanIds,
   highlightPlanIds,
@@ -352,6 +357,9 @@ export function ManagePlansView({
         {exerciseModal ? (
           <ExerciseFormSheet
             initialExercise={exerciseModal.exercise}
+            userExercises={savedExerciseSuggestions.filter(
+              ({ planId }) => planId !== exerciseModal.planId,
+            )}
             onClose={() => setExerciseModal(null)}
             onSave={(draft) => {
               if (exerciseModal.exercise) {

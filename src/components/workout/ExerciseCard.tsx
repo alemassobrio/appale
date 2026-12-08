@@ -4,7 +4,6 @@ import type { ReactNode } from 'react'
 import {
   Check,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   History,
   Minus,
@@ -14,6 +13,7 @@ import {
   RotateCcw,
   StickyNote,
   Undo2,
+  X,
 } from 'lucide-react'
 import type {
   ExerciseSessionLog,
@@ -21,11 +21,13 @@ import type {
 } from '../../types/workout'
 import { formatSeconds, formatShortDate } from '../../utils/date'
 import { formatWeight, type LastExerciseRecord } from '../../utils/workoutHelpers'
+import { triggerHaptic } from '../../utils/audio'
 import {
-  playFeedbackSound,
-  playTimerFinishedSound,
-  triggerHaptic,
-} from '../../utils/audio'
+  cancelSideChangeSound,
+  getSideChangeSoundDurationMs,
+  playSideChangeSound,
+  playTimerEndSound,
+} from '../../utils/soundPlayer'
 import { usePopupTransition } from '../../hooks/usePopupTransition'
 
 type TimerPhase = 'change' | 'timer'
@@ -42,6 +44,7 @@ interface TimerDisplay {
 
 interface TimerSession extends TimerDisplay {
   endsAt: number | null
+  sideChangeCueStarted: boolean
 }
 
 interface TimerPopupProps {
@@ -62,7 +65,7 @@ function TimerPopup({ onClose, children }: TimerPopupProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Timer esercizio"
-        className={`relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-[var(--theme-radius-xl)] border border-border-default bg-surface px-4 pb-3 pt-14 shadow-[var(--theme-shadow-floating)] ${
+        className={`relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-[var(--theme-radius-xl)] border border-border-default bg-surface px-4 pb-3 pt-16 shadow-[var(--theme-shadow-floating)] ${
           isClosing ? 'popup-panel-exit' : 'popup-panel-enter'
         }`}
       >
@@ -71,10 +74,10 @@ function TimerPopup({ onClose, children }: TimerPopupProps) {
           data-feedback="step"
           onClick={() => close()}
           aria-label="Riduci timer"
-          className="absolute right-3 top-3 flex min-h-11 items-center gap-1.5 rounded-full bg-interactive px-3 text-xs font-semibold text-text-secondary active:scale-95"
+          title="Riduci timer"
+          className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full border border-danger/30 bg-danger-soft text-danger shadow-sm transition-colors hover:bg-danger/20 active:scale-95"
         >
-          <ChevronDown className="h-4 w-4" />
-          Riduci
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
         {children}
       </section>
@@ -150,6 +153,8 @@ export function ExerciseCard({
   })
   const timerSessionRef = useRef<TimerSession | null>(null)
   const autoStartNextRepeatRef = useRef(false)
+  const startCueGenerationRef = useRef(0)
+  const pendingSideChangeCueRef = useRef<Promise<void> | null>(null)
   const timedExerciseStartRef = useRef(onTimedExerciseStart)
   const timedSetCompleteRef = useRef(onCompleteTimedSet)
   const timerDisplayChangeRef = useRef(onTimerDisplayChange)
@@ -169,6 +174,50 @@ export function ExerciseCard({
       hasStarted: session.hasStarted,
     })
   }, [])
+  const startWorkAfterSideChange = useCallback(
+    (
+      session: TimerSession,
+      durationSeconds: number,
+      sideChangeCue?: Promise<void>,
+    ) => {
+      const cueGeneration = ++startCueGenerationRef.current
+      const waitingForCue: TimerSession = {
+        ...session,
+        phase: 'timer',
+        endsAt: null,
+        remainingSeconds: durationSeconds,
+        durationSeconds,
+        isPaused: false,
+        isComplete: false,
+        hasStarted: false,
+        sideChangeCueStarted: false,
+      }
+      updateTimerSession(waitingForCue)
+      triggerHaptic([20, 25, 20])
+
+      void (sideChangeCue ?? playSideChangeSound()).then(() => {
+        if (cueGeneration !== startCueGenerationRef.current) return
+        const current = timerSessionRef.current
+        if (
+          !current ||
+          current.key !== waitingForCue.key ||
+          current.phase !== 'timer' ||
+          current.isPaused ||
+          current.isComplete ||
+          current.endsAt !== null
+        ) {
+          return
+        }
+
+        updateTimerSession({
+          ...current,
+          endsAt: Date.now() + current.remainingSeconds * 1000,
+          hasStarted: true,
+        })
+      })
+    },
+    [updateTimerSession],
+  )
 
   const totalSets = exercise.sets.length
   const completedCount = exercise.sets.filter((s) => s.completed).length
@@ -201,25 +250,32 @@ export function ExerciseCard({
       shouldAutoStart && changeSeconds > 0 ? 'change' : 'timer'
     const initialSeconds = phase === 'change' ? changeSeconds : timerSeconds
     autoStartNextRepeatRef.current = false
-    updateTimerSession({
+    const initialSession: TimerSession = {
       key: timerKey,
       phase,
-      endsAt: shouldAutoStart ? Date.now() + initialSeconds * 1000 : null,
+      endsAt:
+        shouldAutoStart && phase === 'change'
+          ? Date.now() + initialSeconds * 1000
+          : null,
       remainingSeconds: initialSeconds,
       durationSeconds: initialSeconds,
       isPaused: !shouldAutoStart,
       isComplete: false,
-      hasStarted: shouldAutoStart,
-    })
+      hasStarted: shouldAutoStart && phase === 'change',
+      sideChangeCueStarted: false,
+    }
+    updateTimerSession(initialSession)
 
     timedExerciseStartRef.current()
     if (shouldAutoStart && phase === 'timer') {
-      playFeedbackSound('success')
-      triggerHaptic([20, 25, 20])
+      const sideChangeCue =
+        pendingSideChangeCueRef.current ?? Promise.resolve()
+      pendingSideChangeCueRef.current = null
+      startWorkAfterSideChange(initialSession, timerSeconds, sideChangeCue)
     }
 
     const updateTimer = () => {
-      const current = timerSessionRef.current
+      let current = timerSessionRef.current
       if (
         !current ||
         current.key !== timerKey ||
@@ -230,32 +286,49 @@ export function ExerciseCard({
         return
       }
 
+      const endTime = current.endsAt
       const remainingSeconds = Math.max(
         0,
-        Math.ceil((current.endsAt - Date.now()) / 1000),
+        Math.ceil((endTime - Date.now()) / 1000),
       )
 
+      let sessionChanged = false
       if (remainingSeconds !== current.remainingSeconds) {
-        updateTimerSession({ ...current, remainingSeconds })
+        current = { ...current, remainingSeconds }
+        sessionChanged = true
       }
+
+      const nextRound =
+        current.phase === 'timer'
+          ? exercise.sets
+              .slice(activeSetIndex + 1)
+              .find((set) => !set.completed)
+          : undefined
+      const shouldCueBeforeEnd =
+        current.phase === 'change' || nextRound !== undefined
+      const timeUntilEndMs = endTime - Date.now()
+      const sideChangeDurationMs = getSideChangeSoundDurationMs()
+      if (
+        shouldCueBeforeEnd &&
+        !current.sideChangeCueStarted &&
+        timeUntilEndMs > 0 &&
+        timeUntilEndMs <= sideChangeDurationMs
+      ) {
+        const playbackRate = Math.max(1, sideChangeDurationMs / timeUntilEndMs)
+        pendingSideChangeCueRef.current = playSideChangeSound(playbackRate)
+        current = { ...current, sideChangeCueStarted: true }
+        sessionChanged = true
+      }
+      if (sessionChanged) updateTimerSession(current)
       if (remainingSeconds > 0) return
       if (current.phase === 'change') {
-        updateTimerSession({
-          ...current,
-          phase: 'timer',
-          endsAt: Date.now() + timerSeconds * 1000,
-          remainingSeconds: timerSeconds,
-          durationSeconds: timerSeconds,
-          isPaused: false,
-        })
-        playFeedbackSound('success')
-        triggerHaptic([20, 25, 20])
+        const sideChangeCue =
+          pendingSideChangeCueRef.current ?? Promise.resolve()
+        pendingSideChangeCueRef.current = null
+        startWorkAfterSideChange(current, timerSeconds, sideChangeCue)
         return
       }
 
-      const nextRound = exercise.sets
-        .slice(activeSetIndex + 1)
-        .find((set) => !set.completed)
       const hasNextRound = nextRound !== undefined
       autoStartNextRepeatRef.current = hasNextRound
       setPendingAutoStartKey(
@@ -273,17 +346,16 @@ export function ExerciseCard({
       timedSetCompleteRef.current(exerciseIndex)
       if (hasNextRound) {
         if (changeSeconds > 0) {
-          playFeedbackSound('step')
           triggerHaptic(15)
         }
       } else {
-        playTimerFinishedSound()
+        void playTimerEndSound()
         triggerHaptic([70, 40, 70])
       }
     }
 
     updateTimer()
-    const intervalId = window.setInterval(updateTimer, 200)
+    const intervalId = window.setInterval(updateTimer, 50)
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') updateTimer()
     }
@@ -307,6 +379,7 @@ export function ExerciseCard({
     exerciseIndex,
     isActive,
     isTimed,
+    startWorkAfterSideChange,
     timerKey,
     updateTimerSession,
   ])
@@ -503,6 +576,10 @@ export function ExerciseCard({
       if (!current || current.key !== timerKey || current.isComplete) return
 
       if (current.isPaused) {
+        if (current.phase === 'timer' && !current.hasStarted) {
+          startWorkAfterSideChange(current, current.remainingSeconds)
+          return
+        }
         updateTimerSession({
           ...current,
           endsAt: Date.now() + current.remainingSeconds * 1000,
@@ -512,14 +589,29 @@ export function ExerciseCard({
         return
       }
 
-      if (current.endsAt === null) return
+      if (current.endsAt === null) {
+        startCueGenerationRef.current += 1
+        cancelSideChangeSound()
+        pendingSideChangeCueRef.current = null
+        updateTimerSession({
+          ...current,
+          isPaused: true,
+          sideChangeCueStarted: false,
+        })
+        return
+      }
       const remaining = Math.ceil((current.endsAt - Date.now()) / 1000)
       if (remaining <= 0) return
+      if (current.sideChangeCueStarted) {
+        cancelSideChangeSound()
+        pendingSideChangeCueRef.current = null
+      }
       updateTimerSession({
         ...current,
         endsAt: null,
         remainingSeconds: remaining,
         isPaused: true,
+        sideChangeCueStarted: false,
       })
     }
 
@@ -532,11 +624,16 @@ export function ExerciseCard({
           ? current.remainingSeconds
           : Math.max(0, Math.ceil((current.endsAt - Date.now()) / 1000))
       const nextRemaining = Math.max(1, remaining + seconds)
+      if (current.sideChangeCueStarted && !current.isPaused) {
+        cancelSideChangeSound()
+        pendingSideChangeCueRef.current = null
+      }
       updateTimerSession({
         ...current,
         endsAt: current.isPaused ? null : Date.now() + nextRemaining * 1000,
         remainingSeconds: nextRemaining,
         durationSeconds: Math.max(current.durationSeconds, nextRemaining),
+        sideChangeCueStarted: false,
       })
     }
 
@@ -545,6 +642,10 @@ export function ExerciseCard({
         .slice(activeSetIndex + 1)
         .find((set) => !set.completed)
       autoStartNextRepeatRef.current = nextRound !== undefined
+      cancelSideChangeSound()
+      pendingSideChangeCueRef.current = nextRound
+        ? playSideChangeSound()
+        : null
       setPendingAutoStartKey(
         nextRound
           ? `${exercise.exerciseId}:${exerciseIndex}:${nextRound.setNumber}:active`

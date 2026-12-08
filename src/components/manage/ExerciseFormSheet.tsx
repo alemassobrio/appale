@@ -1,16 +1,47 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { Minus, Plus, X } from 'lucide-react'
-import type { ExerciseDraft } from '../../hooks/useWorkoutStore'
+import type {
+  ExerciseDraft,
+  SavedExerciseSuggestion,
+} from '../../hooks/useWorkoutStore'
+import {
+  EXERCISE_CATALOG,
+  EXERCISE_FILTERS,
+  type ExerciseCatalogGroup,
+  type ExerciseCatalogItem,
+  type ExerciseFilter,
+} from '../../data/exerciseCatalog'
 import { usePopupTransition } from '../../hooks/usePopupTransition'
 import type { Exercise } from '../../types/workout'
 import { formatSeconds } from '../../utils/date'
 
 interface ExerciseFormSheetProps {
   initialExercise?: Exercise | null
+  userExercises: SavedExerciseSuggestion[]
   onSave: (draft: ExerciseDraft) => void
   onClose: () => void
 }
+
+type ExerciseSuggestion =
+  | {
+      name: string
+      group: ExerciseCatalogGroup | null
+      source: 'user'
+      item: Exercise
+    }
+  | {
+      name: string
+      group: ExerciseCatalogGroup
+      source: 'catalog'
+      item: ExerciseCatalogItem
+    }
 
 const REST_PRESETS = [60, 90, 120, 180]
 const STEP_PRESETS = [1, 2, 2.5, 5]
@@ -55,12 +86,48 @@ type PresetFeedback = {
   sequence: number
 }
 
+function normalizeExerciseName(name: string): string {
+  return name.trim().toLocaleLowerCase('it-IT')
+}
+
+function matchesExerciseFilter(
+  suggestion: ExerciseSuggestion,
+  filter: ExerciseFilter,
+): boolean {
+  switch (filter) {
+    case 'Tutti':
+      return true
+    case 'I miei':
+      return suggestion.source === 'user'
+    case 'Petto':
+    case 'Schiena':
+    case 'Spalle':
+      return suggestion.group === filter
+    case 'Braccia':
+      return (
+        suggestion.group === 'Bicipiti' || suggestion.group === 'Tricipiti'
+      )
+    case 'Gambe':
+      return (
+        suggestion.group === 'Gambe e Glutei' ||
+        suggestion.group === 'Polpacci'
+      )
+    case 'Addome':
+      return suggestion.group === 'Addome e Core'
+    case 'Cardio':
+      return suggestion.group === 'Cardio e Funzionali'
+  }
+}
+
 export function ExerciseFormSheet({
   initialExercise,
+  userExercises,
   onSave,
   onClose,
 }: ExerciseFormSheetProps) {
   const { isClosing, close } = usePopupTransition(onClose)
+  const [activeFilter, setActiveFilter] = useState<ExerciseFilter>('Tutti')
+  const [showSuggestions, setShowSuggestions] = useState(false)
   const [name, setName] = useState(initialExercise?.name ?? '')
   const [mode, setMode] = useState<'sets' | 'timed'>(initialExercise?.mode ?? 'sets')
   const [sets, setSets] = useState(
@@ -91,8 +158,55 @@ export function ExerciseFormSheet({
   const [presetFeedback, setPresetFeedback] = useState<
     Partial<Record<PresetGroup, PresetFeedback>>
   >({})
+  const nameInputRef = useRef<HTMLInputElement | null>(null)
+  const suggestionsRef = useRef<HTMLDivElement | null>(null)
   const presetTimersRef = useRef<Partial<Record<PresetGroup, number>>>({})
   const presetSequenceRef = useRef(0)
+  const suggestions = useMemo(() => {
+    const catalogGroups = new Map(
+      EXERCISE_CATALOG.map((item) => [
+        normalizeExerciseName(item.name),
+        item.group,
+      ]),
+    )
+    const byName = new Map<string, ExerciseSuggestion>()
+
+    userExercises.forEach(({ exercise }) => {
+      const trimmedName = exercise.name.trim()
+      const normalizedName = normalizeExerciseName(trimmedName)
+      if (!normalizedName || byName.has(normalizedName)) return
+
+      byName.set(normalizedName, {
+        name: trimmedName,
+        group: catalogGroups.get(normalizedName) ?? null,
+        source: 'user',
+        item: exercise,
+      })
+    })
+
+    EXERCISE_CATALOG.forEach((item) => {
+      const normalizedName = normalizeExerciseName(item.name)
+      if (byName.has(normalizedName)) return
+      byName.set(normalizedName, {
+        name: item.name,
+        group: item.group,
+        source: 'catalog',
+        item,
+      })
+    })
+
+    const searchTerms = normalizeExerciseName(name)
+      .split(/\s+/)
+      .filter(Boolean)
+
+    return [...byName.values()].filter(
+      (suggestion) =>
+        matchesExerciseFilter(suggestion, activeFilter) &&
+        searchTerms.every((term) =>
+          normalizeExerciseName(suggestion.name).includes(term),
+        ),
+    )
+  }, [activeFilter, name, userExercises])
   const previewRepeatCount = Math.max(1, Math.round(repeatCount || 1))
   const previewTimerSeconds = Math.max(1, Math.round(timerSeconds || 1))
   const previewChangeSeconds = Math.max(0, Math.round(changeSeconds || 0))
@@ -168,6 +282,44 @@ export function ExerciseFormSheet({
       : 'preset-feedback-flash-a'
   }
 
+  const handleSuggestionSelect = (suggestion: ExerciseSuggestion) => {
+    setName(suggestion.name)
+    setError(null)
+    setShowSuggestions(false)
+
+    if (initialExercise) return
+
+    const preset = suggestion.item
+    const nextMode = preset.mode ?? 'sets'
+    setMode(nextMode)
+    setSets(Math.max(1, Math.min(10, Math.round(preset.sets))))
+    setTargetReps(preset.targetReps || '10')
+    setRestSeconds(Math.max(10, Math.min(600, Math.round(preset.restSeconds))))
+    setWeightStep(preset.weightStep > 0 ? preset.weightStep : 2.5)
+    setDefaultWeight(Math.max(0, preset.defaultWeight))
+    setTimerSeconds(
+      Math.max(1, Math.min(600, Math.round(preset.timerSeconds ?? 30))),
+    )
+    setRepeatCount(Math.max(1, Math.round(preset.repeatCount ?? 3)))
+    setChangeSeconds(
+      preset.changeSeconds === 5 || preset.changeSeconds === 10
+        ? preset.changeSeconds
+        : 0,
+    )
+    setTransitionLabel(preset.transitionLabel ?? 'change')
+    clearPresetFeedback(...PRESET_GROUPS)
+  }
+
+  const revealSuggestions = () => {
+    setShowSuggestions(true)
+    window.requestAnimationFrame(() => {
+      suggestionsRef.current?.scrollIntoView({
+        block: 'nearest',
+        behavior: 'smooth',
+      })
+    })
+  }
+
   useEffect(
     () => () => {
       Object.values(presetTimersRef.current).forEach((timerId) => {
@@ -239,19 +391,99 @@ export function ExerciseFormSheet({
           ) : null}
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary">
+            <label
+              htmlFor="exercise-name"
+              className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary"
+            >
               Nome esercizio
             </label>
             <input
+              ref={nameInputRef}
+              id="exercise-name"
               type="text"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={showSuggestions}
+              aria-controls="exercise-suggestions"
               value={name}
+              onFocus={revealSuggestions}
               onChange={(e) => {
                 setName(e.target.value)
+                setShowSuggestions(true)
                 setError(null)
               }}
               placeholder="Es. Panca Piana Bilanciere"
               className="min-h-11 w-full rounded-[var(--theme-radius-md)] border border-border-default bg-elevated px-3.5 text-sm text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
             />
+
+            <div
+              className="-mx-1 mt-2 flex gap-2 overflow-x-auto overscroll-x-contain px-1 pb-1"
+              aria-label="Filtra esercizi per gruppo"
+            >
+              {EXERCISE_FILTERS.map((filter) => (
+                <button
+                  key={filter}
+                  type="button"
+                  aria-pressed={activeFilter === filter}
+                  onClick={() => {
+                    setActiveFilter(filter)
+                    revealSuggestions()
+                  }}
+                  className={`min-h-9 shrink-0 rounded-full border px-3 text-xs font-semibold transition-colors ${
+                    activeFilter === filter
+                      ? 'border-accent-border bg-accent-soft text-accent'
+                      : 'border-border-default bg-interactive text-text-secondary active:bg-interactive-hover'
+                  }`}
+                >
+                  {filter}
+                </button>
+              ))}
+            </div>
+
+            {showSuggestions ? (
+              <div
+                ref={suggestionsRef}
+                id="exercise-suggestions"
+                role="listbox"
+                aria-label="Suggerimenti esercizi"
+                className="mt-1 overflow-y-auto overscroll-contain rounded-[var(--theme-radius-md)] border border-border-default bg-surface shadow-[var(--theme-shadow-card)]"
+                style={{ maxHeight: 'min(16rem, 30dvh)' }}
+              >
+                {suggestions.length > 0 ? (
+                  suggestions.map((suggestion) => (
+                    <button
+                      key={`${suggestion.source}-${normalizeExerciseName(suggestion.name)}`}
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => handleSuggestionSelect(suggestion)}
+                      className="flex min-h-12 w-full items-center justify-between gap-3 border-b border-border-subtle px-3.5 py-2.5 text-left last:border-b-0 active:bg-interactive"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-text-primary">
+                          {suggestion.name}
+                        </span>
+                        {suggestion.source === 'catalog' && suggestion.group ? (
+                          <span className="mt-0.5 block text-[11px] text-text-muted">
+                            {suggestion.group}
+                          </span>
+                        ) : null}
+                      </span>
+                      {suggestion.source === 'user' ? (
+                        <span className="shrink-0 rounded-full bg-accent-soft px-2 py-1 text-[10px] font-medium text-accent">
+                          Già nelle tue schede
+                        </span>
+                      ) : null}
+                    </button>
+                  ))
+                ) : (
+                  <p className="px-3.5 py-3 text-xs text-text-muted">
+                    Nessun suggerimento: puoi comunque salvare il nome inserito.
+                  </p>
+                )}
+              </div>
+            ) : null}
           </div>
 
           <div>
