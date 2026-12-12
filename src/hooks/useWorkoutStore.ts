@@ -1,19 +1,22 @@
-import { useCallback, useEffect, useState } from 'react'
-import { cloneDefaultPlans } from '../data/defaultPlans'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { cloneTestPlans } from '../data/testPlans'
 import type {
   ActiveWorkout,
   AppBackupPayload,
   Exercise,
+  PlanImportNotice,
   WorkoutPlan,
   WorkoutSession,
 } from '../types/workout'
 import {
   createBackupPayload,
+  clearLegacyStorage,
   loadActiveWorkout,
   readStorage,
   removeStorage,
   STORAGE_KEYS,
   validateAndParseBackup,
+  validateAndParsePlanShare,
   writeStorage,
 } from '../utils/storage'
 import {
@@ -27,15 +30,30 @@ import {
 
 export type ExerciseDraft = Omit<Exercise, 'id'>
 
+export interface SavedExerciseSuggestion {
+  planId: string
+  exercise: Exercise
+}
+
 export function useWorkoutStore() {
   const [plans, setPlans] = useState<WorkoutPlan[]>(() =>
-    readStorage<WorkoutPlan[]>(STORAGE_KEYS.PLANS, cloneDefaultPlans()),
+    readStorage<WorkoutPlan[]>(STORAGE_KEYS.PLANS, []),
   )
   const [history, setHistory] = useState<WorkoutSession[]>(() =>
     readStorage<WorkoutSession[]>(STORAGE_KEYS.HISTORY, []),
   )
+  const [planImportNotices, setPlanImportNotices] = useState<PlanImportNotice[]>(
+    () => readStorage<PlanImportNotice[]>(STORAGE_KEYS.PLAN_IMPORT_NOTICES, []),
+  )
   const [activeWorkout, setActiveWorkout] = useState<ActiveWorkout | null>(() =>
     loadActiveWorkout(),
+  )
+  const savedExerciseSuggestions = useMemo(
+    () =>
+      plans.flatMap((plan) =>
+        plan.exercises.map((exercise) => ({ planId: plan.id, exercise })),
+      ),
+    [plans],
   )
 
   useEffect(() => {
@@ -45,6 +63,10 @@ export function useWorkoutStore() {
   useEffect(() => {
     writeStorage(STORAGE_KEYS.HISTORY, history)
   }, [history])
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.PLAN_IMPORT_NOTICES, planImportNotices)
+  }, [planImportNotices])
 
   useEffect(() => {
     if (activeWorkout) {
@@ -176,6 +198,79 @@ export function useWorkoutStore() {
     },
     [activeWorkout],
   )
+
+  const completeTimedExercise = useCallback(
+    (
+      exerciseIndex: number,
+    ): {
+      completedSetNumber: number
+      totalSets: number
+      isExerciseNowCompleted: boolean
+      restSeconds: number
+      exerciseName: string
+    } | null => {
+      if (!activeWorkout) return null
+      const currentExercise = activeWorkout.exercises[exerciseIndex]
+      if (
+        !currentExercise ||
+        currentExercise.mode !== 'timed'
+      ) {
+        return null
+      }
+
+      if (currentExercise.sets.some((set) => !set.completed)) {
+        const completedAt = Date.now()
+        setActiveWorkout((prev) => {
+          if (!prev) return prev
+          return {
+            ...prev,
+            exercises: prev.exercises.map((exercise, index) =>
+              index === exerciseIndex
+                ? {
+                    ...exercise,
+                    sets: exercise.sets.map((set) =>
+                      set.completed
+                        ? set
+                        : { ...set, completed: true, completedAt },
+                    ),
+                  }
+                : exercise,
+            ),
+          }
+        })
+      }
+
+      return {
+        completedSetNumber: currentExercise.sets.length,
+        totalSets: currentExercise.sets.length,
+        isExerciseNowCompleted: true,
+        restSeconds: currentExercise.restSeconds,
+        exerciseName: currentExercise.exerciseName,
+      }
+    },
+    [activeWorkout],
+  )
+
+  const resetTimedExercise = useCallback((exerciseIndex: number) => {
+    setActiveWorkout((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        exercises: prev.exercises.map((exercise, index) =>
+          index === exerciseIndex && exercise.mode === 'timed'
+            ? {
+                ...exercise,
+                sets: exercise.sets.map((set) => ({
+                  ...set,
+                  completed: false,
+                  completedAt: undefined,
+                })),
+              }
+            : exercise,
+        ),
+      }
+    })
+  }, [])
 
   const undoLastSet = useCallback((exerciseIndex: number) => {
     setActiveWorkout((prev) => {
@@ -386,6 +481,33 @@ export function useWorkoutStore() {
     )
   }, [])
 
+  const duplicateExercise = useCallback(
+    (planId: string, exerciseId: string) => {
+      const now = new Date().toISOString()
+      setPlans((prev) =>
+        prev.map((p) => {
+          if (p.id !== planId) return p
+
+          const exerciseIndex = p.exercises.findIndex(
+            (exercise) => exercise.id === exerciseId,
+          )
+          if (exerciseIndex === -1) return p
+
+          const exerciseToDuplicate = p.exercises[exerciseIndex]
+          const duplicatedExercise: Exercise = {
+            ...exerciseToDuplicate,
+            id: createId('ex'),
+          }
+          const exercises = [...p.exercises]
+          exercises.splice(exerciseIndex + 1, 0, duplicatedExercise)
+
+          return { ...p, exercises, updatedAt: now }
+        }),
+      )
+    },
+    [],
+  )
+
   const reorderExercise = useCallback(
     (planId: string, index: number, direction: -1 | 1) => {
       const now = new Date().toISOString()
@@ -406,38 +528,79 @@ export function useWorkoutStore() {
 
   // --- Backup & Reset ---
   const exportBackup = useCallback((): AppBackupPayload => {
-    return createBackupPayload(plans, history)
-  }, [plans, history])
+    return createBackupPayload(plans, history, planImportNotices)
+  }, [plans, history, planImportNotices])
 
   const importBackupFromJson = useCallback((jsonText: string): AppBackupPayload => {
     const parsed = validateAndParseBackup(jsonText)
     setPlans(parsed.plans)
     setHistory(parsed.history)
+    setPlanImportNotices(parsed.planImportNotices ?? [])
     setActiveWorkout(null)
     return parsed
+  }, [])
+
+  const importSharedPlans = useCallback((jsonText: string): WorkoutPlan[] => {
+    const sharedPlans = validateAndParsePlanShare(jsonText)
+    const importedPlans = sharedPlans.map((plan) => ({
+      ...plan,
+      id: createId('plan'),
+      exercises: plan.exercises.map((exercise) => ({
+        ...exercise,
+        id: createId('ex'),
+      })),
+    }))
+    setPlans((prev) => [...prev, ...importedPlans])
+    setPlanImportNotices((prev) => [
+      {
+        id: createId('plan-import'),
+        importedCount: importedPlans.length,
+        importedAt: Date.now(),
+        planIds: importedPlans.map((plan) => plan.id),
+      },
+      ...prev,
+    ])
+    return importedPlans
   }, [])
 
   const deleteSession = useCallback((sessionId: string) => {
     setHistory((prev) => prev.filter((s) => s.id !== sessionId))
   }, [])
 
-  const resetDefaultPlans = useCallback((clearHistory = false) => {
-    setPlans(cloneDefaultPlans())
-    if (clearHistory) {
-      setHistory([])
-      setActiveWorkout(null)
-    }
+  const addTestPlans = useCallback(() => {
+    const existingIds = new Set(plans.map((plan) => plan.id))
+    const plansToAdd = cloneTestPlans().filter((plan) => !existingIds.has(plan.id))
+    if (plansToAdd.length === 0) return 0
+
+    setPlans((current) => {
+      const currentIds = new Set(current.map((plan) => plan.id))
+      const newPlans = plansToAdd.filter((plan) => !currentIds.has(plan.id))
+      return newPlans.length > 0 ? [...current, ...newPlans] : current
+    })
+    return plansToAdd.length
+  }, [plans])
+
+  const deleteAllData = useCallback(() => {
+    setPlans([])
+    setHistory([])
+    setPlanImportNotices([])
+    setActiveWorkout(null)
+    clearLegacyStorage()
   }, [])
 
   return {
     plans,
+    savedExerciseSuggestions,
     history,
+    planImportNotices,
     activeWorkout,
     getPlanLastSessionDate,
     getExerciseHistory,
     startWorkout,
     updateSetValues,
     completeNextSet,
+    completeTimedExercise,
+    resetTimedExercise,
     undoLastSet,
     addSetToActiveExercise,
     removeSetFromActiveExercise,
@@ -450,10 +613,13 @@ export function useWorkoutStore() {
     addExercise,
     updateExercise,
     deleteExercise,
+    duplicateExercise,
     reorderExercise,
     exportBackup,
     importBackupFromJson,
+    importSharedPlans,
     deleteSession,
-    resetDefaultPlans,
+    addTestPlans,
+    deleteAllData,
   }
 }

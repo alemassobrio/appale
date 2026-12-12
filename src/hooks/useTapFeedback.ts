@@ -8,6 +8,11 @@ import {
   type FeedbackPrefs,
 } from '../utils/audio'
 import { readStorage, STORAGE_KEYS, writeStorage } from '../utils/storage'
+import {
+  playSideChangeSound,
+  playTimerEndSound,
+  setSoundEnabled,
+} from '../utils/soundPlayer'
 
 const DEFAULT_PREFS: FeedbackPrefs = {
   soundEnabled: true,
@@ -33,6 +38,7 @@ export function useTapFeedback() {
   useEffect(() => {
     prefsRef.current = prefs
     writeStorage(STORAGE_KEYS.FEEDBACK_PREFS, prefs)
+    setSoundEnabled(prefs.soundEnabled)
   }, [prefs])
 
   useEffect(() => {
@@ -73,6 +79,7 @@ export function useTapFeedback() {
     const next = { ...prefs, soundEnabled: nextSound }
     prefsRef.current = next
     setPrefs(next)
+    setSoundEnabled(nextSound)
     if (nextSound) {
       unlockAudio()
       playFeedbackSound('tap')
@@ -89,11 +96,32 @@ export function useTapFeedback() {
     }
   }, [prefs])
 
+  const reset = useCallback(() => {
+    prefsRef.current = DEFAULT_PREFS
+    setPrefs(DEFAULT_PREFS)
+    setSoundEnabled(DEFAULT_PREFS.soundEnabled)
+  }, [])
+
+  const testTimerEnd = useCallback(() => {
+    if (!prefsRef.current.soundEnabled) return
+    unlockAudio()
+    playTimerEndSound()
+  }, [])
+
+  const testSideChange = useCallback(() => {
+    if (!prefsRef.current.soundEnabled) return
+    unlockAudio()
+    playSideChangeSound()
+  }, [])
+
   return {
     soundEnabled: prefs.soundEnabled,
     hapticsEnabled: prefs.hapticsEnabled,
     vibrationSupported: isVibrationSupported(),
     toggleSound,
     toggleHaptics,
+    testTimerEnd,
+    testSideChange,
+    reset,
   }
 }

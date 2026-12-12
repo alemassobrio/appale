@@ -1,15 +1,29 @@
-import { useState, type FormEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react'
+import { createPortal } from 'react-dom'
 import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   ChevronRight,
+  Copy,
+  Download,
   Pencil,
   Plus,
+  Square,
+  SquareCheckBig,
   StickyNote,
   Trash2,
 } from 'lucide-react'
-import type { ExerciseDraft } from '../../hooks/useWorkoutStore'
+import type {
+  ExerciseDraft,
+  SavedExerciseSuggestion,
+} from '../../hooks/useWorkoutStore'
+import { usePopupTransition } from '../../hooks/usePopupTransition'
 import type { Exercise, WorkoutPlan } from '../../types/workout'
 import { formatWeight } from '../../utils/workoutHelpers'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -17,6 +31,14 @@ import { ExerciseFormSheet } from './ExerciseFormSheet'
 
 interface ManagePlansViewProps {
   plans: WorkoutPlan[]
+  savedExerciseSuggestions: SavedExerciseSuggestion[]
+  selectionMode: boolean
+  selectedPlanIds: string[]
+  highlightPlanIds: string[]
+  onClearPlanHighlights: () => void
+  onSelectionModeChange: (enabled: boolean) => void
+  onTogglePlanSelection: (planId: string) => void
+  onImportSharedPlans: (jsonText: string) => WorkoutPlan[]
   onAddPlan: (name: string, subtitle?: string) => WorkoutPlan
   onUpdatePlan: (planId: string, name: string, subtitle?: string) => void
   onDeletePlan: (planId: string) => void
@@ -28,6 +50,7 @@ interface ManagePlansViewProps {
     draft: ExerciseDraft,
   ) => void
   onDeleteExercise: (planId: string, exerciseId: string) => void
+  onDuplicateExercise: (planId: string, exerciseId: string) => void
   onReorderExercise: (
     planId: string,
     index: number,
@@ -37,6 +60,14 @@ interface ManagePlansViewProps {
 
 export function ManagePlansView({
   plans,
+  savedExerciseSuggestions,
+  selectionMode,
+  selectedPlanIds,
+  highlightPlanIds,
+  onClearPlanHighlights,
+  onSelectionModeChange,
+  onTogglePlanSelection,
+  onImportSharedPlans,
   onAddPlan,
   onUpdatePlan,
   onDeletePlan,
@@ -44,9 +75,17 @@ export function ManagePlansView({
   onAddExercise,
   onUpdateExercise,
   onDeleteExercise,
+  onDuplicateExercise,
   onReorderExercise,
 }: ManagePlansViewProps) {
+  const importInputRef = useRef<HTMLInputElement | null>(null)
+  const importHighlightTimerRef = useRef<number | null>(null)
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null)
+  const [recentlyImportedPlanIds, setRecentlyImportedPlanIds] = useState<
+    string[]
+  >([])
+  const [importError, setImportError] = useState<string | null>(null)
+  const [importStatus, setImportStatus] = useState<string | null>(null)
   const [planForm, setPlanForm] = useState<{
     mode: 'create' | 'edit'
     planId?: string
@@ -65,17 +104,83 @@ export function ManagePlansView({
 
   const selectedPlan = plans.find((p) => p.id === selectedPlanId) ?? null
 
-  const handleSavePlanForm = (e: FormEvent) => {
-    e.preventDefault()
+  useEffect(
+    () => () => {
+      if (importHighlightTimerRef.current !== null) {
+        window.clearTimeout(importHighlightTimerRef.current)
+      }
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (highlightPlanIds.length === 0) return
+
+    const firstPlanId = highlightPlanIds[0]
+    const frameId = window.requestAnimationFrame(() => {
+      document
+        .getElementById(`manage-plan-${firstPlanId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
+    const timeoutId = window.setTimeout(onClearPlanHighlights, 1800)
+
+    return () => {
+      window.cancelAnimationFrame(frameId)
+      window.clearTimeout(timeoutId)
+    }
+  }, [highlightPlanIds, onClearPlanHighlights])
+
+  const handleSharedPlansFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+
+    try {
+      const importedPlans = onImportSharedPlans(await file.text())
+      setRecentlyImportedPlanIds(importedPlans.map((plan) => plan.id))
+      if (importHighlightTimerRef.current !== null) {
+        window.clearTimeout(importHighlightTimerRef.current)
+      }
+      importHighlightTimerRef.current = window.setTimeout(() => {
+        setRecentlyImportedPlanIds([])
+        importHighlightTimerRef.current = null
+      }, 1800)
+      setImportError(null)
+      setImportStatus(
+        importedPlans.length === 1
+          ? 'È stata aggiunta 1 scheda condivisa.'
+          : `Sono state aggiunte ${importedPlans.length} schede condivise.`,
+      )
+      setPlanForm(null)
+    } catch (error) {
+      setImportError(
+        error instanceof Error
+          ? error.message
+          : 'Impossibile importare le schede dal file selezionato.',
+      )
+      setImportStatus(null)
+    }
+  }
+
+  const handleSavePlanForm = () => {
     if (!planForm || !planForm.name.trim()) return
 
     if (planForm.mode === 'create') {
       const created = onAddPlan(planForm.name, planForm.subtitle)
       setSelectedPlanId(created.id)
+      setImportStatus(null)
     } else if (planForm.planId) {
       onUpdatePlan(planForm.planId, planForm.name, planForm.subtitle)
     }
     setPlanForm(null)
+  }
+
+  const handleOpenPlan = (planId: string) => {
+    if (selectionMode) {
+      onTogglePlanSelection(planId)
+      return
+    }
+    setSelectedPlanId(planId)
   }
 
   // --- Detail View: Exercises inside selected plan ---
@@ -138,8 +243,25 @@ export function ManagePlansView({
                   <div className="min-w-0 flex-1">
                     <h3 className="font-semibold text-text-primary">{ex.name}</h3>
                     <p className="mt-0.5 text-xs text-text-secondary tabular-nums">
-                      {ex.sets} serie · {ex.targetReps} rip · {ex.restSeconds}s rec ·
-                      base {formatWeight(ex.defaultWeight)} kg (±{ex.weightStep} kg)
+                      {ex.mode === 'timed' ? (
+                        <>
+                          {ex.repeatCount ?? ex.sets} round · {ex.timerSeconds ?? 30}s
+                          lavoro ·{' '}
+                          {ex.changeSeconds
+                            ? `${ex.changeSeconds}s ${
+                                ex.transitionLabel === 'rest'
+                                  ? 'recupero'
+                                  : 'cambio lato'
+                              } tra i round`
+                            : 'senza transizione'}
+                        </>
+                      ) : (
+                        <>
+                          {ex.sets} serie · {ex.targetReps} rip · {ex.restSeconds}s
+                          rec · base {formatWeight(ex.defaultWeight)} kg (±
+                          {ex.weightStep} kg)
+                        </>
+                      )}
                     </p>
                     {ex.notes ? (
                       <p className="mt-1.5 flex items-start gap-1.5 text-xs text-text-muted">
@@ -173,6 +295,16 @@ export function ManagePlansView({
                       className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-secondary disabled:opacity-30"
                     >
                       <ArrowDown className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onDuplicateExercise(selectedPlan.id, ex.id)
+                      }
+                      aria-label={`Duplica ${ex.name}`}
+                      className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-muted hover:text-text-primary"
+                    >
+                      <Copy className="h-4 w-4" />
                     </button>
                   </div>
 
@@ -225,6 +357,9 @@ export function ManagePlansView({
         {exerciseModal ? (
           <ExerciseFormSheet
             initialExercise={exerciseModal.exercise}
+            userExercises={savedExerciseSuggestions.filter(
+              ({ planId }) => planId !== exerciseModal.planId,
+            )}
             onClose={() => setExerciseModal(null)}
             onSave={(draft) => {
               if (exerciseModal.exercise) {
@@ -252,6 +387,15 @@ export function ManagePlansView({
             }
             onSubmit={handleSavePlanForm}
             onClose={() => setPlanForm(null)}
+            onImportClick={
+              planForm.mode === 'create'
+                ? () => {
+                    setImportError(null)
+                    importInputRef.current?.click()
+                  }
+                : undefined
+            }
+            importError={planForm.mode === 'create' ? importError : null}
           />
         ) : null}
 
@@ -280,15 +424,37 @@ export function ManagePlansView({
   // --- List View: All Workout Plans ---
   return (
     <div className="space-y-4">
+      <input
+        ref={importInputRef}
+        type="file"
+        accept="application/json,.json"
+        onChange={handleSharedPlansFile}
+        className="hidden"
+      />
+
+      {importStatus ? (
+        <p
+          role="status"
+          className="rounded-[var(--theme-radius-md)] border border-accent-border bg-accent-soft px-3 py-2 text-xs font-medium text-accent"
+        >
+          {importStatus}
+        </p>
+      ) : null}
+
       <div className="flex items-center justify-between">
         <p className="text-xs text-text-secondary">
-          Tocca una scheda per gestire esercizi e note.
+          {selectionMode
+            ? 'Seleziona le schede da condividere.'
+            : 'Tocca una scheda per gestire esercizi e note.'}
         </p>
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
+            onSelectionModeChange(false)
+            setImportError(null)
+            setImportStatus(null)
             setPlanForm({ mode: 'create', name: '', subtitle: '' })
-          }
+          }}
           className="flex min-h-10 items-center gap-1.5 rounded-[var(--theme-radius-md)] bg-accent px-3.5 text-xs font-bold text-text-on-accent active:scale-95"
         >
           <Plus className="h-4 w-4" />
@@ -300,12 +466,27 @@ export function ManagePlansView({
         {plans.map((plan, index) => (
           <div
             key={plan.id}
-            className="rounded-[var(--theme-radius-lg)] border border-border-default bg-surface p-3.5"
+            id={`manage-plan-${plan.id}`}
+            className={`relative isolate overflow-hidden rounded-[var(--theme-radius-lg)] border bg-surface p-3.5 ${
+              selectedPlanIds.includes(plan.id)
+                ? 'border-accent-border'
+                : 'border-border-default'
+            } ${
+              recentlyImportedPlanIds.includes(plan.id) ||
+              highlightPlanIds.includes(plan.id)
+                ? 'imported-plan-highlight'
+                : ''
+            }`}
           >
+            {recentlyImportedPlanIds.includes(plan.id) ||
+            highlightPlanIds.includes(plan.id) ? (
+              <span className="imported-plan-glow" aria-hidden="true" />
+            ) : null}
             <button
               type="button"
-              onClick={() => setSelectedPlanId(plan.id)}
-              className="flex w-full items-center justify-between gap-3 text-left"
+              onClick={() => handleOpenPlan(plan.id)}
+              aria-pressed={selectionMode ? selectedPlanIds.includes(plan.id) : undefined}
+              className="relative z-10 flex w-full items-center justify-between gap-3 text-left"
             >
               <div className="min-w-0">
                 <h3 className="truncate text-base font-bold text-text-primary">
@@ -316,10 +497,18 @@ export function ManagePlansView({
                   {plan.exercises.length} esercizi
                 </p>
               </div>
-              <ChevronRight className="h-5 w-5 shrink-0 text-text-muted" />
+              {selectionMode ? (
+                selectedPlanIds.includes(plan.id) ? (
+                  <SquareCheckBig className="h-5 w-5 shrink-0 text-accent" />
+                ) : (
+                  <Square className="h-5 w-5 shrink-0 text-text-muted" />
+                )
+              ) : (
+                <ChevronRight className="h-5 w-5 shrink-0 text-text-muted" />
+              )}
             </button>
 
-            <div className="mt-3 flex items-center justify-between border-t border-border-subtle pt-2.5">
+            <div className="relative z-10 mt-3 flex items-center justify-between border-t border-border-subtle pt-2.5">
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -382,6 +571,15 @@ export function ManagePlansView({
           }
           onSubmit={handleSavePlanForm}
           onClose={() => setPlanForm(null)}
+          onImportClick={
+            planForm.mode === 'create'
+              ? () => {
+                  setImportError(null)
+                  importInputRef.current?.click()
+                }
+              : undefined
+          }
+          importError={planForm.mode === 'create' ? importError : null}
         />
       ) : null}
 
@@ -411,9 +609,11 @@ interface PlanNameDialogProps {
   mode: 'create' | 'edit'
   name: string
   subtitle: string
+  importError?: string | null
+  onImportClick?: () => void
   onChangeName: (value: string) => void
   onChangeSubtitle: (value: string) => void
-  onSubmit: (e: FormEvent) => void
+  onSubmit: () => void
   onClose: () => void
 }
 
@@ -421,24 +621,60 @@ function PlanNameDialog({
   mode,
   name,
   subtitle,
+  importError,
+  onImportClick,
   onChangeName,
   onChangeSubtitle,
   onSubmit,
   onClose,
 }: PlanNameDialogProps) {
-  return (
+  const { isClosing, close } = usePopupTransition(onClose)
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-overlay p-4 backdrop-blur-xs sm:items-center"
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-overlay p-4 backdrop-blur-xs sm:items-center ${
+        isClosing ? 'popup-backdrop-exit' : 'popup-backdrop-enter'
+      }`}
       role="dialog"
       aria-modal="true"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close()
+      }}
     >
       <form
-        onSubmit={onSubmit}
-        className="w-full max-w-md space-y-4 rounded-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] safe-bottom"
+        onSubmit={(event) => {
+          event.preventDefault()
+          close(onSubmit)
+        }}
+        className={`w-full max-w-md space-y-4 rounded-[var(--theme-radius-xl)] border border-border-default bg-surface p-5 shadow-[var(--theme-shadow-floating)] safe-bottom-card ${
+          isClosing ? 'popup-panel-exit' : 'popup-panel-enter'
+        }`}
       >
-        <h3 className="text-lg font-bold text-text-primary">
-          {mode === 'create' ? 'Nuova scheda' : 'Modifica scheda'}
-        </h3>
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-lg font-bold text-text-primary">
+            {mode === 'create' ? 'Nuova scheda' : 'Modifica scheda'}
+          </h3>
+          {onImportClick ? (
+            <button
+              type="button"
+              onClick={onImportClick}
+              aria-label="Importa schede da file"
+              title="Importa schede da file"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border-default bg-interactive text-text-secondary transition-colors hover:text-text-primary active:scale-95"
+            >
+              <Download className="h-4 w-4" />
+            </button>
+          ) : null}
+        </div>
+
+        {importError ? (
+          <p
+            role="alert"
+            className="rounded-[var(--theme-radius-sm)] bg-danger-soft px-3 py-2 text-xs font-medium text-danger"
+          >
+            {importError}
+          </p>
+        ) : null}
 
         <div>
           <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary">
@@ -446,7 +682,6 @@ function PlanNameDialog({
           </label>
           <input
             type="text"
-            autoFocus
             required
             value={name}
             onChange={(e) => onChangeName(e.target.value)}
@@ -471,7 +706,7 @@ function PlanNameDialog({
         <div className="grid grid-cols-2 gap-3 pt-1">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => close()}
             className="min-h-12 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive text-sm font-semibold text-text-primary"
           >
             Annulla
@@ -484,6 +719,7 @@ function PlanNameDialog({
           </button>
         </div>
       </form>
-    </div>
+    </div>,
+    document.body,
   )
 }

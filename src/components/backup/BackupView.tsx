@@ -2,6 +2,8 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import {
   CheckCircle2,
   Download,
+  Info,
+  Play,
   RotateCcw,
   ShieldCheck,
   Smartphone,
@@ -26,10 +28,13 @@ interface BackupViewProps {
   hapticsEnabled: boolean
   vibrationSupported: boolean
   onToggleSound: () => void
+  onTestTimerEnd: () => void
+  onTestSideChange: () => void
   onToggleHaptics: () => void
   onExportBackup: () => AppBackupPayload
   onImportBackup: (jsonText: string) => AppBackupPayload
-  onResetDefaults: (clearHistory: boolean) => void
+  onAddTestPlans: () => number
+  onDeleteAllData: () => void
 }
 
 export function BackupView({
@@ -43,10 +48,13 @@ export function BackupView({
   hapticsEnabled,
   vibrationSupported,
   onToggleSound,
+  onTestTimerEnd,
+  onTestSideChange,
   onToggleHaptics,
   onExportBackup,
   onImportBackup,
-  onResetDefaults,
+  onAddTestPlans,
+  onDeleteAllData,
 }: BackupViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [statusMessage, setStatusMessage] = useState<{
@@ -55,7 +63,7 @@ export function BackupView({
   } | null>(null)
   const [pendingImportJson, setPendingImportJson] = useState<string | null>(null)
   const [confirmResetMode, setConfirmResetMode] = useState<
-    'plans-only' | 'full' | null
+    'test-plans' | 'delete-all' | null
   >(null)
 
   const handleDownloadBackup = () => {
@@ -67,7 +75,7 @@ export function BackupView({
     const today = new Date().toISOString().slice(0, 10)
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = `gymtrack-backup-${today}.json`
+    anchor.download = `appale-backup-${today}.json`
     document.body.appendChild(anchor)
     anchor.click()
     document.body.removeChild(anchor)
@@ -118,6 +126,25 @@ export function BackupView({
 
   return (
     <div className="space-y-4">
+      <section
+        role="note"
+        className="flex items-start gap-3 rounded-[var(--theme-radius-lg)] border border-info/30 bg-info-soft p-4"
+      >
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" />
+        <div>
+          <h2 className="text-sm font-semibold text-text-primary">
+            Compatibilità dei dati
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-text-secondary">
+            Gli aggiornamenti convertono i dati salvati senza sovrascrivere le
+            schede o lo storico esistenti. Una nuova installazione parte vuota;
+            le schede test si aggiungono solo su richiesta. Se noti dati
+            mancanti, evita di cancellare i dati del browser o di ripristinare
+            l’app: conserva eventuali backup e chiedi assistenza.
+          </p>
+        </div>
+      </section>
+
       {/* Feedback Banner */}
       {statusMessage ? (
         <div
@@ -180,11 +207,11 @@ export function BackupView({
 
         <button
           type="button"
-          onClick={handleDownloadBackup}
+          onClick={() => fileInputRef.current?.click()}
           className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] bg-accent px-4 py-3 text-sm font-bold text-text-on-accent active:scale-[0.99]"
         >
           <Download className="h-4 w-4" />
-          Esporta schede e storico (.json)
+          Importa backup (.json)
         </button>
 
         <input
@@ -196,11 +223,11 @@ export function BackupView({
         />
         <button
           type="button"
-          onClick={() => fileInputRef.current?.click()}
+          onClick={handleDownloadBackup}
           className="flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-4 py-3 text-sm font-semibold text-text-primary active:scale-[0.99]"
         >
           <Upload className="h-4 w-4" />
-          Importa backup (.json)
+          Esporta backup: schede e storico (.json)
         </button>
       </section>
 
@@ -209,7 +236,7 @@ export function BackupView({
         <div className="flex items-center gap-2">
           <Volume2 className="h-4 w-4 text-accent" />
           <h2 className="text-sm font-semibold uppercase tracking-wider text-text-secondary">
-            Feedback Tasti
+            Audio e vibrazione
           </h2>
         </div>
 
@@ -221,10 +248,10 @@ export function BackupView({
               ) : (
                 <VolumeX className="h-4 w-4 text-text-muted" />
               )}
-              Feedback sonoro
+              Audio app
             </p>
             <p className="mt-0.5 text-xs text-text-secondary">
-              Riproduce un click o tono su ogni tasto premuto.
+              Segnali di timer, esercizi e feedback dei tasti.
             </p>
           </div>
           <button
@@ -238,6 +265,29 @@ export function BackupView({
             }`}
           >
             {soundEnabled ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            data-feedback="none"
+            onClick={onTestTimerEnd}
+            disabled={!soundEnabled}
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-2 text-xs font-semibold text-text-primary active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Play className="h-3.5 w-3.5 shrink-0" />
+            Prova timer-end.mp3
+          </button>
+          <button
+            type="button"
+            data-feedback="none"
+            onClick={onTestSideChange}
+            disabled={!soundEnabled}
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-2 text-xs font-semibold text-text-primary active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Play className="h-3.5 w-3.5 shrink-0" />
+            Prova side-change.mp3
           </button>
         </div>
 
@@ -325,18 +375,18 @@ export function BackupView({
         <div className="grid grid-cols-1 gap-2">
           <button
             type="button"
-            onClick={() => setConfirmResetMode('plans-only')}
+            onClick={() => setConfirmResetMode('test-plans')}
             className="flex min-h-11 items-center justify-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-4 text-xs font-semibold text-text-primary"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Ripristina schede predefinite (mantieni storico)
+            Ripristina schede test
           </button>
           <button
             type="button"
-            onClick={() => setConfirmResetMode('full')}
+            onClick={() => setConfirmResetMode('delete-all')}
             className="flex min-h-11 items-center justify-center gap-2 rounded-[var(--theme-radius-md)] border border-border-subtle bg-surface px-4 text-xs font-semibold text-danger hover:bg-danger-soft"
           >
-            Ripristina tutto (cancella anche lo storico)
+            Elimina tutto (schede e storico)
           </button>
         </div>
       </section>
@@ -354,27 +404,36 @@ export function BackupView({
       <ConfirmDialog
         open={Boolean(confirmResetMode)}
         title={
-          confirmResetMode === 'full'
-            ? 'Cancellare tutto e ripristinare?'
-            : 'Ripristinare le schede predefinite?'
+          confirmResetMode === 'delete-all'
+            ? 'Eliminare tutti i dati dell’app?'
+            : 'Aggiungere le schede test?'
         }
         description={
-          confirmResetMode === 'full'
-            ? 'Verranno ripristinate le 3 schede originali (Petto, Spalle, Gambe) e tutto lo storico verrà eliminato.'
-            : 'Le schede torneranno alle 3 predefinite (Petto, Spalle, Gambe). Lo storico degli allenamenti resterà salvato.'
+          confirmResetMode === 'delete-all'
+            ? 'Verranno eliminate tutte le schede, lo storico e l’allenamento attivo. Timer e preferenze torneranno ai valori iniziali. Questa operazione non si può annullare.'
+            : 'Le tre schede di test verranno aggiunte alle schede esistenti. Le schede e lo storico attuali resteranno invariati; quelle di test già presenti non verranno duplicate.'
         }
-        confirmLabel="Ripristina"
-        variant="danger"
+        confirmLabel={
+          confirmResetMode === 'delete-all' ? 'Elimina tutto' : 'Aggiungi schede'
+        }
+        variant={confirmResetMode === 'delete-all' ? 'danger' : 'accent'}
         onCancel={() => setConfirmResetMode(null)}
         onConfirm={() => {
-          const clearHistory = confirmResetMode === 'full'
-          onResetDefaults(clearHistory)
+          const deleteAll = confirmResetMode === 'delete-all'
+          let addedTestPlans = 0
+          if (deleteAll) {
+            onDeleteAllData()
+          } else {
+            addedTestPlans = onAddTestPlans()
+          }
           setConfirmResetMode(null)
           setStatusMessage({
             type: 'success',
-            text: clearHistory
-              ? 'Schede predefinite e storico azzerati.'
-              : 'Schede predefinite ripristinate.',
+            text: deleteAll
+              ? 'Tutti i dati dell’app sono stati eliminati.'
+              : addedTestPlans > 0
+                ? `Aggiunte ${addedTestPlans} schede test.`
+                : 'Le schede test sono già presenti: non sono state duplicate.',
           })
         }}
       />

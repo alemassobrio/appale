@@ -3,23 +3,34 @@ import {
   Calendar,
   ChevronRight,
   Clock,
+  Download,
   Dumbbell,
   Play,
   RotateCcw,
   Trash2,
 } from 'lucide-react'
-import type { ActiveWorkout, WorkoutPlan, WorkoutSession } from '../../types/workout'
+import type {
+  ActiveWorkout,
+  PlanImportNotice,
+  WorkoutPlan,
+  WorkoutSession,
+} from '../../types/workout'
 import { formatDurationMinutes, formatRelativeDate, formatShortDate } from '../../utils/date'
 import { getWorkoutProgress } from '../../utils/workoutHelpers'
+import { triggerFeedbackHaptic } from '../../utils/audio'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 
 interface HomeViewProps {
   plans: WorkoutPlan[]
   history: WorkoutSession[]
+  planImportNotices: PlanImportNotice[]
   activeWorkout: ActiveWorkout | null
+  hapticsEnabled: boolean
   getPlanLastSessionDate: (planId: string) => number | null
   onStartPlan: (planId: string) => void
   onResumeWorkout: () => void
+  onDiscardWorkout: () => void
+  onOpenImportedPlans: (planIds: string[]) => void
   onDeleteSession: (sessionId: string) => void
   onOpenManage: () => void
 }
@@ -27,17 +38,39 @@ interface HomeViewProps {
 export function HomeView({
   plans,
   history,
+  planImportNotices,
   activeWorkout,
+  hapticsEnabled,
   getPlanLastSessionDate,
   onStartPlan,
   onResumeWorkout,
+  onDiscardWorkout,
+  onOpenImportedPlans,
   onDeleteSession,
   onOpenManage,
 }: HomeViewProps) {
   const [pendingStartPlan, setPendingStartPlan] = useState<WorkoutPlan | null>(null)
   const [pendingDeleteSessionId, setPendingDeleteSessionId] = useState<string | null>(null)
+  const [confirmDiscardWorkout, setConfirmDiscardWorkout] = useState(false)
+  const [discardArmedSessionId, setDiscardArmedSessionId] = useState<string | null>(null)
 
   const activeProgress = activeWorkout ? getWorkoutProgress(activeWorkout) : null
+  const recentHistory = [
+    ...history.slice(0, 6).map((session) => ({
+      type: 'workout' as const,
+      id: session.id,
+      timestamp: session.completedAt,
+      session,
+    })),
+    ...planImportNotices.slice(0, 6).map((notice) => ({
+      type: 'plan-import' as const,
+      id: notice.id,
+      timestamp: notice.importedAt,
+      notice,
+    })),
+  ]
+    .sort((a, b) => b.timestamp - a.timestamp)
+    .slice(0, 6)
 
   const handlePlanTap = (plan: WorkoutPlan) => {
     if (activeWorkout) {
@@ -71,18 +104,45 @@ export function HomeView({
                 {activeWorkout.planName}
               </h2>
               <p className="mt-0.5 text-xs text-text-secondary tabular-nums">
-                {activeProgress.completedSets} / {activeProgress.totalSets} serie completate
+                {activeProgress.completedSets} / {activeProgress.totalSets} completati
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={onResumeWorkout}
-              className="flex min-h-12 shrink-0 items-center gap-1.5 rounded-[var(--theme-radius-md)] bg-accent px-4 py-2.5 text-sm font-bold text-text-on-accent shadow-sm active:scale-95"
-            >
-              <RotateCcw className="h-4 w-4" />
-              Riprendi
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (discardArmedSessionId !== activeWorkout.sessionId) {
+                    setDiscardArmedSessionId(activeWorkout.sessionId)
+                    if (hapticsEnabled) triggerFeedbackHaptic('danger')
+                    return
+                  }
+                  setConfirmDiscardWorkout(true)
+                }}
+                aria-label="Annulla allenamento"
+                title="Annulla allenamento"
+                data-feedback={
+                  discardArmedSessionId === activeWorkout.sessionId
+                    ? 'danger'
+                    : 'none'
+                }
+                className={`flex h-10 w-10 items-center justify-center rounded-[var(--theme-radius-md)] border border-danger/30 bg-danger-soft text-danger shadow-sm hover:bg-danger/20 active:scale-95 ${
+                  discardArmedSessionId === activeWorkout.sessionId
+                    ? 'discard-workout-shake'
+                    : ''
+                }`}
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onResumeWorkout}
+                className="flex min-h-12 shrink-0 items-center gap-1.5 rounded-[var(--theme-radius-md)] bg-accent px-4 py-2.5 text-sm font-bold text-text-on-accent shadow-sm active:scale-95"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Riprendi
+              </button>
+            </div>
           </div>
         </section>
       ) : null}
@@ -119,7 +179,22 @@ export function HomeView({
           <div className="space-y-3">
             {plans.map((plan) => {
               const lastDate = getPlanLastSessionDate(plan.id)
-              const totalSets = plan.exercises.reduce((acc, ex) => acc + ex.sets, 0)
+              const totalSets = plan.exercises.reduce(
+                (acc, ex) => acc + (ex.mode === 'timed' ? 0 : ex.sets),
+                0,
+              )
+              const totalRounds = plan.exercises.reduce(
+                (acc, ex) =>
+                  acc + (ex.mode === 'timed' ? ex.repeatCount ?? ex.sets : 0),
+                0,
+              )
+              const workloadSummary =
+                [
+                  totalSets > 0 ? `${totalSets} serie` : null,
+                  totalRounds > 0 ? `${totalRounds} round` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || '0 serie'
               const isCurrentActive = activeWorkout?.planId === plan.id
 
               return (
@@ -151,7 +226,7 @@ export function HomeView({
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-xs text-text-muted">
                       <span className="inline-flex items-center gap-1">
                         <Dumbbell className="h-3.5 w-3.5" />
-                        {plan.exercises.length} esercizi · {totalSets} serie
+                        {plan.exercises.length} esercizi · {workloadSummary}
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 font-medium ${
@@ -179,22 +254,73 @@ export function HomeView({
       </section>
 
       {/* Recent Workout Sessions */}
-      {history.length > 0 ? (
+      {recentHistory.length > 0 ? (
         <section aria-label="Storico recente" className="space-y-3">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-text-secondary">
-            Ultime sessioni
+            Storico recente
           </h2>
 
           <div className="divide-y divide-border-subtle overflow-hidden rounded-[var(--theme-radius-lg)] border border-border-default bg-surface">
-            {history.slice(0, 6).map((session) => {
+            {recentHistory.map((entry) => {
+              if (entry.type === 'plan-import') {
+                const noticeContent = (
+                  <>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
+                      <Download className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-text-primary">
+                        Importate {entry.notice.importedCount}{' '}
+                        {entry.notice.importedCount === 1 ? 'scheda' : 'schede'}
+                      </p>
+                      <p className="text-xs text-text-muted">
+                        {formatShortDate(entry.notice.importedAt)}
+                      </p>
+                    </div>
+                    {entry.notice.planIds?.length ? (
+                      <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-text-muted" />
+                    ) : null}
+                  </>
+                )
+
+                if (entry.notice.planIds?.length) {
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() =>
+                        onOpenImportedPlans(entry.notice.planIds ?? [])
+                      }
+                      className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-elevated active:bg-interactive"
+                    >
+                      {noticeContent}
+                    </button>
+                  )
+                }
+
+                return (
+                  <div key={entry.id} className="flex items-center gap-3 px-4 py-3">
+                    {noticeContent}
+                  </div>
+                )
+              }
+
+              const { session } = entry
               const completedSets = session.exercises.reduce(
-                (acc, ex) => acc + ex.sets.length,
+                (acc, ex) => acc + (ex.mode === 'timed' ? 0 : ex.sets.length),
+                0,
+              )
+              const completedRounds = session.exercises.reduce(
+                (acc, ex) => acc + (ex.mode === 'timed' ? ex.sets.length : 0),
                 0,
               )
               const totalVolume = Math.round(
                 session.exercises.reduce(
                   (acc, ex) =>
-                    acc + ex.sets.reduce((sAcc, s) => sAcc + s.weight * s.reps, 0),
+                    acc +
+                    (ex.mode === 'timed'
+                      ? 0
+                      : ex.sets.reduce((sAcc, s) => sAcc + s.weight * s.reps, 0)),
                   0,
                 ),
               )
@@ -218,7 +344,8 @@ export function HomeView({
                         <Clock className="h-3 w-3 text-text-muted" />
                         {formatDurationMinutes(session.startedAt, session.completedAt)}
                       </span>
-                      <span>{completedSets} serie</span>
+                      {completedSets > 0 ? <span>{completedSets} serie</span> : null}
+                      {completedRounds > 0 ? <span>{completedRounds} round</span> : null}
                       <span>{totalVolume.toLocaleString('it-IT')} kg</span>
                     </div>
                   </div>
@@ -239,6 +366,24 @@ export function HomeView({
       ) : null}
 
       {/* Confirm Overwrite Active Workout */}
+      <ConfirmDialog
+        open={confirmDiscardWorkout}
+        title="Sei sicuro di voler annullare l'allenamento?"
+        description="L'allenamento in corso e le serie non salvate verranno perse."
+        confirmLabel="Annulla allenamento"
+        variant="danger"
+        placement="center"
+        onCancel={() => {
+          setConfirmDiscardWorkout(false)
+          setDiscardArmedSessionId(null)
+        }}
+        onConfirm={() => {
+          onDiscardWorkout()
+          setConfirmDiscardWorkout(false)
+          setDiscardArmedSessionId(null)
+        }}
+      />
+
       <ConfirmDialog
         open={Boolean(pendingStartPlan)}
         title="Sostituire l'allenamento attivo?"

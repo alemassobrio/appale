@@ -1,12 +1,17 @@
 export interface Exercise {
   id: string
   name: string
+  mode?: 'sets' | 'timed'
   sets: number
   targetReps: string
   restSeconds: number
   defaultWeight: number
   weightStep: number
   notes: string
+  timerSeconds?: number
+  repeatCount?: number
+  changeSeconds?: number
+  transitionLabel?: 'change' | 'rest'
 }
 
 export interface WorkoutPlan {
@@ -29,10 +34,15 @@ export interface CompletedSetLog {
 export interface ExerciseSessionLog {
   exerciseId: string
   exerciseName: string
+  mode?: 'sets' | 'timed'
   targetReps: string
   restSeconds: number
   weightStep: number
   notes: string
+  timerSeconds?: number
+  repeatCount?: number
+  changeSeconds?: number
+  transitionLabel?: 'change' | 'rest'
   sets: CompletedSetLog[]
 }
 
@@ -45,12 +55,32 @@ export interface WorkoutSession {
   exercises: ExerciseSessionLog[]
 }
 
+export interface PlanImportNotice {
+  id: string
+  importedCount: number
+  importedAt: number
+  planIds?: string[]
+}
+
 export interface ActiveWorkout {
   sessionId: string
   planId: string
   planName: string
   startedAt: number
   exercises: ExerciseSessionLog[]
+}
+
+export interface TimedExerciseDisplay {
+  exerciseId: string
+  exerciseName: string
+  phase: 'change' | 'timer'
+  remainingSeconds: number
+  isPaused: boolean
+  isCompleted: boolean
+  isPopupOpen: boolean
+  roundNumber: number
+  totalRounds: number
+  transitionLabel: 'change' | 'rest'
 }
 
 export interface RestTimerState {
@@ -67,6 +97,13 @@ export interface AppBackupPayload {
   exportedAt: string
   plans: WorkoutPlan[]
   history: WorkoutSession[]
+  planImportNotices?: PlanImportNotice[]
+}
+
+export interface WorkoutPlanSharePayload {
+  format: 'appale-plans'
+  version: 1
+  plans: WorkoutPlan[]
 }
 
 export type AppTab = 'home' | 'workout' | 'manage' | 'backup'

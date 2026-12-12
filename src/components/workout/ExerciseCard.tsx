@@ -1,25 +1,101 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { ReactNode } from 'react'
 import {
   Check,
   CheckCircle2,
   ChevronRight,
   History,
   Minus,
+  Pause,
   Plus,
+  Play,
+  RotateCcw,
   StickyNote,
   Undo2,
+  X,
 } from 'lucide-react'
-import type { ExerciseSessionLog } from '../../types/workout'
-import { formatShortDate } from '../../utils/date'
+import type {
+  ExerciseSessionLog,
+  TimedExerciseDisplay,
+} from '../../types/workout'
+import { formatSeconds, formatShortDate } from '../../utils/date'
 import { formatWeight, type LastExerciseRecord } from '../../utils/workoutHelpers'
+import { triggerHaptic } from '../../utils/audio'
+import {
+  cancelSideChangeSound,
+  getSideChangeSoundDurationMs,
+  playSideChangeSound,
+  playTimerEndSound,
+} from '../../utils/soundPlayer'
+import { usePopupTransition } from '../../hooks/usePopupTransition'
+
+type TimerPhase = 'change' | 'timer'
+
+interface TimerDisplay {
+  key: string
+  phase: TimerPhase
+  remainingSeconds: number
+  durationSeconds: number
+  isPaused: boolean
+  isComplete: boolean
+  hasStarted: boolean
+}
+
+interface TimerSession extends TimerDisplay {
+  endsAt: number | null
+  sideChangeCueStarted: boolean
+}
+
+interface TimerPopupProps {
+  onClose: () => void
+  children: ReactNode
+}
+
+function TimerPopup({ onClose, children }: TimerPopupProps) {
+  const { isClosing, close } = usePopupTransition(onClose)
+
+  return createPortal(
+    <div
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4 backdrop-blur-xs ${
+        isClosing ? 'popup-backdrop-exit' : 'popup-backdrop-enter'
+      }`}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label="Timer esercizio"
+        className={`relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-[var(--theme-radius-xl)] border border-border-default bg-surface px-4 pb-3 pt-16 shadow-[var(--theme-shadow-floating)] ${
+          isClosing ? 'popup-panel-exit' : 'popup-panel-enter'
+        }`}
+      >
+        <button
+          type="button"
+          data-feedback="step"
+          onClick={() => close()}
+          aria-label="Riduci timer"
+          title="Riduci timer"
+          className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full border border-danger/30 bg-danger-soft text-danger shadow-sm transition-colors hover:bg-danger/20 active:scale-95"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+        {children}
+      </section>
+    </div>,
+    document.body,
+  )
+}
 
 interface ExerciseCardProps {
   exercise: ExerciseSessionLog
   exerciseIndex: number
   isActive: boolean
+  openTimerRequest: number
+  canRestoreTimedExercise?: boolean
   cardRef?: (el: HTMLElement | null) => void
   lastRecord: LastExerciseRecord | null
   onSelectExercise: (exerciseIndex: number) => void
+  onTimedExerciseStart: () => void
   onUpdateSet: (
     exerciseIndex: number,
     setIndex: number,
@@ -27,6 +103,10 @@ interface ExerciseCardProps {
     reps: number,
   ) => void
   onCompleteNextSet: (exerciseIndex: number) => void
+  onCompleteTimedSet: (exerciseIndex: number) => void
+  onFinishTimedExercise: (exerciseIndex: number) => void
+  onRestoreTimedExercise: (exerciseIndex: number) => void
+  onTimerDisplayChange: (display: TimedExerciseDisplay | null) => void
   onUndoLastSet: (exerciseIndex: number) => void
   onAddSet: (exerciseIndex: number) => void
   onRemoveSet: (exerciseIndex: number) => void
@@ -36,11 +116,18 @@ export function ExerciseCard({
   exercise,
   exerciseIndex,
   isActive,
+  openTimerRequest,
+  canRestoreTimedExercise = false,
   cardRef,
   lastRecord,
   onSelectExercise,
+  onTimedExerciseStart,
   onUpdateSet,
   onCompleteNextSet,
+  onCompleteTimedSet,
+  onFinishTimedExercise,
+  onRestoreTimedExercise,
+  onTimerDisplayChange,
   onUndoLastSet,
   onAddSet,
   onRemoveSet,
@@ -50,6 +137,87 @@ export function ExerciseCard({
     field: 'weight' | 'reps'
     draft: string
   } | null>(null)
+  const [timerPopupState, setTimerPopupState] = useState({
+    isOpen: false,
+    request: openTimerRequest,
+  })
+  const [pendingAutoStartKey, setPendingAutoStartKey] = useState('')
+  const [timerDisplay, setTimerDisplay] = useState<TimerDisplay>({
+    key: '',
+    phase: 'timer',
+    remainingSeconds: 0,
+    durationSeconds: 0,
+    isPaused: true,
+    isComplete: false,
+    hasStarted: false,
+  })
+  const timerSessionRef = useRef<TimerSession | null>(null)
+  const autoStartNextRepeatRef = useRef(false)
+  const startCueGenerationRef = useRef(0)
+  const pendingSideChangeCueRef = useRef<Promise<void> | null>(null)
+  const timedExerciseStartRef = useRef(onTimedExerciseStart)
+  const timedSetCompleteRef = useRef(onCompleteTimedSet)
+  const timerDisplayChangeRef = useRef(onTimerDisplayChange)
+  const closeTimerPopup = useCallback(
+    () => setTimerPopupState({ isOpen: false, request: openTimerRequest }),
+    [openTimerRequest],
+  )
+  const updateTimerSession = useCallback((session: TimerSession) => {
+    timerSessionRef.current = session
+    setTimerDisplay({
+      key: session.key,
+      phase: session.phase,
+      remainingSeconds: session.remainingSeconds,
+      durationSeconds: session.durationSeconds,
+      isPaused: session.isPaused,
+      isComplete: session.isComplete,
+      hasStarted: session.hasStarted,
+    })
+  }, [])
+  const startWorkAfterSideChange = useCallback(
+    (
+      session: TimerSession,
+      durationSeconds: number,
+      sideChangeCue?: Promise<void>,
+    ) => {
+      const cueGeneration = ++startCueGenerationRef.current
+      const waitingForCue: TimerSession = {
+        ...session,
+        phase: 'timer',
+        endsAt: null,
+        remainingSeconds: durationSeconds,
+        durationSeconds,
+        isPaused: false,
+        isComplete: false,
+        hasStarted: false,
+        sideChangeCueStarted: false,
+      }
+      updateTimerSession(waitingForCue)
+      triggerHaptic([20, 25, 20])
+
+      void (sideChangeCue ?? playSideChangeSound()).then(() => {
+        if (cueGeneration !== startCueGenerationRef.current) return
+        const current = timerSessionRef.current
+        if (
+          !current ||
+          current.key !== waitingForCue.key ||
+          current.phase !== 'timer' ||
+          current.isPaused ||
+          current.isComplete ||
+          current.endsAt !== null
+        ) {
+          return
+        }
+
+        updateTimerSession({
+          ...current,
+          endsAt: Date.now() + current.remainingSeconds * 1000,
+          hasStarted: true,
+        })
+      })
+    },
+    [updateTimerSession],
+  )
 
   const totalSets = exercise.sets.length
   const completedCount = exercise.sets.filter((s) => s.completed).length
@@ -57,6 +225,222 @@ export function ExerciseCard({
   const nextSetIndex = exercise.sets.findIndex((s) => !s.completed)
   const activeSetIndex = nextSetIndex >= 0 ? nextSetIndex : Math.max(0, totalSets - 1)
   const currentSet = exercise.sets[activeSetIndex]
+  const isTimed = exercise.mode === 'timed'
+  const isTimerPopupOpen =
+    isActive &&
+    isTimed &&
+    (timerPopupState.isOpen || timerPopupState.request !== openTimerRequest)
+  const timerKey = currentSet
+    ? `${exercise.exerciseId}:${exerciseIndex}:${currentSet.setNumber}:${currentSet.completed ? 'complete' : 'active'}`
+    : ''
+
+  useEffect(() => {
+    timedExerciseStartRef.current = onTimedExerciseStart
+    timedSetCompleteRef.current = onCompleteTimedSet
+    timerDisplayChangeRef.current = onTimerDisplayChange
+  }, [onCompleteTimedSet, onTimedExerciseStart, onTimerDisplayChange])
+
+  useEffect(() => {
+    if (!isActive || !isTimed || allCompleted || !currentSet) return
+
+    const timerSeconds = Math.max(1, Math.round(exercise.timerSeconds ?? 30))
+    const changeSeconds = Math.max(0, Math.round(exercise.changeSeconds ?? 0))
+    const shouldAutoStart = autoStartNextRepeatRef.current
+    const phase: TimerPhase =
+      shouldAutoStart && changeSeconds > 0 ? 'change' : 'timer'
+    const initialSeconds = phase === 'change' ? changeSeconds : timerSeconds
+    autoStartNextRepeatRef.current = false
+    const initialSession: TimerSession = {
+      key: timerKey,
+      phase,
+      endsAt:
+        shouldAutoStart && phase === 'change'
+          ? Date.now() + initialSeconds * 1000
+          : null,
+      remainingSeconds: initialSeconds,
+      durationSeconds: initialSeconds,
+      isPaused: !shouldAutoStart,
+      isComplete: false,
+      hasStarted: shouldAutoStart && phase === 'change',
+      sideChangeCueStarted: false,
+    }
+    updateTimerSession(initialSession)
+
+    timedExerciseStartRef.current()
+    if (shouldAutoStart && phase === 'timer') {
+      const sideChangeCue =
+        pendingSideChangeCueRef.current ?? Promise.resolve()
+      pendingSideChangeCueRef.current = null
+      startWorkAfterSideChange(initialSession, timerSeconds, sideChangeCue)
+    }
+
+    const updateTimer = () => {
+      let current = timerSessionRef.current
+      if (
+        !current ||
+        current.key !== timerKey ||
+        current.isPaused ||
+        current.isComplete ||
+        current.endsAt === null
+      ) {
+        return
+      }
+
+      const endTime = current.endsAt
+      const remainingSeconds = Math.max(
+        0,
+        Math.ceil((endTime - Date.now()) / 1000),
+      )
+
+      let sessionChanged = false
+      if (remainingSeconds !== current.remainingSeconds) {
+        current = { ...current, remainingSeconds }
+        sessionChanged = true
+      }
+
+      const nextRound =
+        current.phase === 'timer'
+          ? exercise.sets
+              .slice(activeSetIndex + 1)
+              .find((set) => !set.completed)
+          : undefined
+      const shouldCueBeforeEnd =
+        current.phase === 'change' || nextRound !== undefined
+      const timeUntilEndMs = endTime - Date.now()
+      const sideChangeDurationMs = getSideChangeSoundDurationMs()
+      if (
+        shouldCueBeforeEnd &&
+        !current.sideChangeCueStarted &&
+        timeUntilEndMs > 0 &&
+        timeUntilEndMs <= sideChangeDurationMs
+      ) {
+        const playbackRate = Math.max(1, sideChangeDurationMs / timeUntilEndMs)
+        pendingSideChangeCueRef.current = playSideChangeSound(playbackRate)
+        current = { ...current, sideChangeCueStarted: true }
+        sessionChanged = true
+      }
+      if (sessionChanged) updateTimerSession(current)
+      if (remainingSeconds > 0) return
+      if (current.phase === 'change') {
+        const sideChangeCue =
+          pendingSideChangeCueRef.current ?? Promise.resolve()
+        pendingSideChangeCueRef.current = null
+        startWorkAfterSideChange(current, timerSeconds, sideChangeCue)
+        return
+      }
+
+      const hasNextRound = nextRound !== undefined
+      autoStartNextRepeatRef.current = hasNextRound
+      setPendingAutoStartKey(
+        hasNextRound && nextRound
+          ? `${exercise.exerciseId}:${exerciseIndex}:${nextRound.setNumber}:active`
+          : '',
+      )
+      updateTimerSession({
+        ...current,
+        endsAt: null,
+        remainingSeconds: 0,
+        isPaused: true,
+        isComplete: true,
+      })
+      timedSetCompleteRef.current(exerciseIndex)
+      if (hasNextRound) {
+        if (changeSeconds > 0) {
+          triggerHaptic(15)
+        }
+      } else {
+        void playTimerEndSound()
+        triggerHaptic([70, 40, 70])
+      }
+    }
+
+    updateTimer()
+    const intervalId = window.setInterval(updateTimer, 50)
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') updateTimer()
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      if (timerSessionRef.current?.key === timerKey) {
+        timerSessionRef.current = null
+      }
+    }
+  }, [
+    allCompleted,
+    activeSetIndex,
+    currentSet,
+    exercise.changeSeconds,
+    exercise.exerciseId,
+    exercise.sets,
+    exercise.timerSeconds,
+    exerciseIndex,
+    isActive,
+    isTimed,
+    startWorkAfterSideChange,
+    timerKey,
+    updateTimerSession,
+  ])
+
+  const startsWithChange =
+    pendingAutoStartKey === timerKey &&
+    timerDisplay.key !== timerKey &&
+    (exercise.changeSeconds ?? 0) > 0
+  const initialSeconds = startsWithChange
+    ? exercise.changeSeconds ?? 0
+    : exercise.timerSeconds ?? 30
+  const displayedTimerPhase =
+    timerDisplay.key === timerKey
+      ? timerDisplay.phase
+      : startsWithChange
+        ? 'change'
+        : 'timer'
+  const displayedRemainingSeconds = allCompleted
+    ? 0
+    : timerDisplay.key === timerKey
+      ? timerDisplay.remainingSeconds
+      : initialSeconds
+  const displayedTimerPaused =
+    allCompleted ||
+    (timerDisplay.key !== timerKey
+      ? pendingAutoStartKey !== timerKey
+      : timerDisplay.isPaused)
+
+  useEffect(() => {
+    if (!isActive || !isTimed || !currentSet) return
+    const roundNumber = allCompleted
+      ? totalSets
+      : Math.min(activeSetIndex + 1, totalSets)
+    timerDisplayChangeRef.current({
+      exerciseId: exercise.exerciseId,
+      exerciseName: exercise.exerciseName,
+      phase: displayedTimerPhase,
+      remainingSeconds: displayedRemainingSeconds,
+      isPaused: displayedTimerPaused,
+      isCompleted: allCompleted,
+      isPopupOpen: isTimerPopupOpen,
+      roundNumber,
+      totalRounds: totalSets,
+      transitionLabel: exercise.transitionLabel ?? 'change',
+    })
+  }, [
+    activeSetIndex,
+    allCompleted,
+    currentSet,
+    displayedRemainingSeconds,
+    displayedTimerPaused,
+    displayedTimerPhase,
+    exercise.exerciseId,
+    exercise.exerciseName,
+    exercise.transitionLabel,
+    isActive,
+    isTimed,
+    isTimerPopupOpen,
+    pendingAutoStartKey,
+    totalSets,
+  ])
 
   if (!currentSet) return null
 
@@ -118,8 +502,10 @@ export function ExerciseCard({
               </div>
               <p className="mt-0.5 text-xs text-text-secondary tabular-nums">
                 {allCompleted
-                  ? `Completato · ${completedCount}/${totalSets} serie`
-                  : `${completedCount}/${totalSets} serie · ${formatWeight(currentSet.weight)} kg × ${currentSet.reps} rip · ${exercise.restSeconds}s rec`}
+                  ? `Completato · ${completedCount}/${totalSets} ${isTimed ? 'intervalli' : 'serie'}`
+                  : isTimed
+                    ? `${completedCount}/${totalSets} intervalli · ${exercise.timerSeconds ?? 30}s`
+                    : `${completedCount}/${totalSets} serie · ${formatWeight(currentSet.weight)} kg × ${currentSet.reps} rip · ${exercise.restSeconds}s rec`}
               </p>
             </div>
 
@@ -150,6 +536,395 @@ export function ExerciseCard({
           </div>
         </button>
       </section>
+    )
+  }
+
+  if (isTimed) {
+    const remainingSeconds = displayedRemainingSeconds
+    const timerPhase = displayedTimerPhase
+    const isTimerPaused = displayedTimerPaused
+    const transitionName =
+      exercise.transitionLabel === 'rest' ? 'recupero intervallo' : 'cambio lato'
+    const phaseDurationSeconds =
+      timerDisplay.key === timerKey
+        ? timerDisplay.durationSeconds
+        : initialSeconds
+    const phaseProgress = Math.max(
+      0,
+      Math.min(
+        100,
+        phaseDurationSeconds > 0
+          ? ((phaseDurationSeconds - remainingSeconds) / phaseDurationSeconds) *
+              100
+          : 0,
+      ),
+    )
+    const nextActionText = allCompleted
+      ? 'Tutti i round sono stati completati'
+      : timerPhase === 'change'
+        ? `Dopo: Lavoro · Round ${activeSetIndex + 1} (${exercise.timerSeconds ?? 30}s)`
+        : activeSetIndex + 1 < totalSets
+          ? (exercise.changeSeconds ?? 0) > 0
+            ? `Dopo questo round: ${transitionName} (${exercise.changeSeconds}s)`
+            : `Prossimo: Lavoro · Round ${activeSetIndex + 2} (${exercise.timerSeconds ?? 30}s)`
+          : 'Ultimo round'
+    const hasStarted =
+      timerDisplay.key === timerKey && timerDisplay.hasStarted
+
+    const toggleTimer = () => {
+      const current = timerSessionRef.current
+      if (!current || current.key !== timerKey || current.isComplete) return
+
+      if (current.isPaused) {
+        if (current.phase === 'timer' && !current.hasStarted) {
+          startWorkAfterSideChange(current, current.remainingSeconds)
+          return
+        }
+        updateTimerSession({
+          ...current,
+          endsAt: Date.now() + current.remainingSeconds * 1000,
+          isPaused: false,
+          hasStarted: true,
+        })
+        return
+      }
+
+      if (current.endsAt === null) {
+        startCueGenerationRef.current += 1
+        cancelSideChangeSound()
+        pendingSideChangeCueRef.current = null
+        updateTimerSession({
+          ...current,
+          isPaused: true,
+          sideChangeCueStarted: false,
+        })
+        return
+      }
+      const remaining = Math.ceil((current.endsAt - Date.now()) / 1000)
+      if (remaining <= 0) return
+      if (current.sideChangeCueStarted) {
+        cancelSideChangeSound()
+        pendingSideChangeCueRef.current = null
+      }
+      updateTimerSession({
+        ...current,
+        endsAt: null,
+        remainingSeconds: remaining,
+        isPaused: true,
+        sideChangeCueStarted: false,
+      })
+    }
+
+    const addTimerSeconds = (seconds: number) => {
+      const current = timerSessionRef.current
+      if (!current || current.key !== timerKey || current.isComplete) return
+
+      const remaining =
+        current.isPaused || current.endsAt === null
+          ? current.remainingSeconds
+          : Math.max(0, Math.ceil((current.endsAt - Date.now()) / 1000))
+      const nextRemaining = Math.max(1, remaining + seconds)
+      if (current.sideChangeCueStarted && !current.isPaused) {
+        cancelSideChangeSound()
+        pendingSideChangeCueRef.current = null
+      }
+      updateTimerSession({
+        ...current,
+        endsAt: current.isPaused ? null : Date.now() + nextRemaining * 1000,
+        remainingSeconds: nextRemaining,
+        durationSeconds: Math.max(current.durationSeconds, nextRemaining),
+        sideChangeCueStarted: false,
+      })
+    }
+
+    const skipCurrentRepeat = () => {
+      const nextRound = exercise.sets
+        .slice(activeSetIndex + 1)
+        .find((set) => !set.completed)
+      autoStartNextRepeatRef.current = nextRound !== undefined
+      cancelSideChangeSound()
+      pendingSideChangeCueRef.current = nextRound
+        ? playSideChangeSound()
+        : null
+      setPendingAutoStartKey(
+        nextRound
+          ? `${exercise.exerciseId}:${exerciseIndex}:${nextRound.setNumber}:active`
+          : '',
+      )
+      onCompleteTimedSet(exerciseIndex)
+    }
+
+    const timerContent = (
+      <div className="space-y-5">
+        <div className="space-y-2">
+          <div
+            role="progressbar"
+            aria-label={`Avanzamento fase ${Math.round(phaseProgress)}%`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(phaseProgress)}
+            className="h-2.5 w-full overflow-hidden rounded-full bg-interactive"
+          >
+            <div
+              className={`h-full rounded-full transition-[width] duration-300 ${
+                allCompleted
+                  ? 'bg-accent'
+                  : timerPhase === 'change'
+                    ? 'bg-warning'
+                    : 'bg-accent'
+              }`}
+              style={{ width: `${phaseProgress}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={`rounded-full px-3 py-1.5 text-sm font-extrabold uppercase tracking-wider ${
+                allCompleted
+                  ? 'bg-accent-soft text-accent'
+                  : timerPhase === 'change'
+                    ? 'bg-warning-soft text-warning'
+                    : 'bg-accent-soft text-accent'
+              }`}
+            >
+              {allCompleted
+                ? 'Completato'
+                : timerPhase === 'change'
+                  ? transitionName
+                  : 'Lavoro'}
+            </span>
+            <span className="text-sm font-bold tabular-nums text-text-primary">
+              Round {allCompleted ? totalSets : activeSetIndex + 1} di {totalSets}
+            </span>
+          </div>
+          <p className="text-center text-xs font-medium text-text-secondary">
+            {nextActionText}
+          </p>
+        </div>
+
+        <div
+          role="progressbar"
+          aria-label={`Round completati ${exercise.exerciseName}`}
+          aria-valuemin={0}
+          aria-valuemax={totalSets}
+          aria-valuenow={completedCount}
+          className="flex w-full gap-1.5"
+        >
+          {exercise.sets.map((set, index) => {
+            const isCurrent = !set.completed && index === activeSetIndex
+            return (
+              <span
+                key={set.setNumber}
+                className={`h-1.5 flex-1 rounded-full transition-colors ${
+                  set.completed
+                    ? 'bg-accent'
+                    : isCurrent
+                      ? 'bg-accent/45 ring-1 ring-accent'
+                      : 'bg-interactive'
+                }`}
+              />
+            )
+          })}
+        </div>
+
+        <div className="flex flex-col items-center">
+          <h2 className="mb-1 text-center text-2xl font-bold uppercase tracking-wide text-text-primary">
+            {exercise.exerciseName}
+          </h2>
+          <div className="flex flex-col items-center">
+            <p
+              role="timer"
+              aria-live="off"
+              aria-label={`${exercise.exerciseName}: ${timerPhase === 'change' ? transitionName : 'lavoro'}, ${formatSeconds(remainingSeconds)}`}
+              className={`py-4 text-center text-[clamp(3.5rem,12vh,5.5rem)] font-bold leading-none tracking-tight tabular-nums ${
+                allCompleted
+                  ? 'text-accent'
+                  : timerPhase === 'change'
+                    ? 'text-warning'
+                    : 'text-accent'
+              }`}
+            >
+              {formatSeconds(remainingSeconds)}
+            </p>
+            <p className="text-center text-base font-semibold text-text-primary">
+              {allCompleted
+                ? 'Esercizio completato'
+                : timerPhase === 'change'
+                  ? `Preparati per il round ${activeSetIndex + 1}`
+                  : `Round ${activeSetIndex + 1} di ${totalSets}`}
+            </p>
+            {allCompleted && canRestoreTimedExercise ? (
+              <button
+                type="button"
+                onClick={() => onRestoreTimedExercise(exerciseIndex)}
+                className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-3 text-xs font-semibold text-text-primary active:scale-[0.98]"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Ripristina esercizio
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {!allCompleted ? (
+          <div className="mx-auto w-full max-w-sm space-y-3">
+            <button
+              type="button"
+              onClick={toggleTimer}
+              aria-label={
+                isTimerPaused
+                  ? timerDisplay.key === timerKey && timerDisplay.hasStarted
+                    ? 'Riprendi timer'
+                    : 'Avvia timer'
+                  : 'Metti in pausa timer'
+              }
+              className="flex min-h-14 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] bg-accent px-4 py-3 text-base font-bold text-text-on-accent shadow-sm active:scale-[0.98]"
+            >
+              {isTimerPaused ? (
+                <Play className="h-5 w-5" fill="currentColor" />
+              ) : (
+                <Pause className="h-5 w-5" fill="currentColor" />
+              )}
+              {isTimerPaused
+                ? timerDisplay.key === timerKey && timerDisplay.hasStarted
+                  ? 'Riprendi'
+                  : 'Avvia'
+                : 'Pausa'}
+            </button>
+
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                { label: '-5', seconds: -5 },
+                { label: '+10', seconds: 10 },
+              ].map(({ label, seconds }) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => addTimerSeconds(seconds)}
+                  className="flex min-h-12 w-full items-center justify-center gap-1.5 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-3 text-sm font-semibold text-text-primary active:scale-[0.98]"
+                >
+                  {seconds < 0 ? (
+                    <Minus className="h-4 w-4" />
+                  ) : (
+                    <Plus className="h-4 w-4" />
+                  )}
+                  {label} sec
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                isTimerPaused
+                  ? onFinishTimedExercise(exerciseIndex)
+                  : skipCurrentRepeat()
+              }
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-4 py-2.5 text-sm font-semibold text-text-secondary active:scale-[0.98]"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {isTimerPaused ? 'Termina esercizio' : 'Salta ripetizione'}
+            </button>
+          </div>
+        ) : (
+          <div className="mx-auto w-full max-w-sm">
+            <button
+              type="button"
+              onClick={() => onFinishTimedExercise(exerciseIndex)}
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-interactive px-4 py-2.5 text-sm font-semibold text-text-secondary active:scale-[0.98]"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Termina esercizio
+            </button>
+          </div>
+        )}
+      </div>
+    )
+    return (
+      <>
+        <section
+          ref={cardRef}
+          className={`rounded-[var(--theme-radius-lg)] border p-4 shadow-[var(--theme-shadow-card)] ${
+            allCompleted
+              ? 'border-accent-border bg-accent-soft/40'
+              : 'border-border-default bg-surface'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="truncate text-base font-bold text-text-primary">
+                {exercise.exerciseName}
+              </h3>
+              <p className="mt-0.5 text-xs text-text-secondary tabular-nums">
+                {allCompleted
+                  ? `Completato · ${completedCount}/${totalSets} ripetizioni`
+                    : `${completedCount}/${totalSets} round · ${exercise.timerSeconds ?? 30}s lavoro`}
+              </p>
+            </div>
+            <span
+              className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ${
+                allCompleted
+                  ? 'bg-accent-soft text-accent'
+                  : 'bg-interactive text-text-secondary'
+              }`}
+            >
+              {completedCount}/{totalSets}
+            </span>
+          </div>
+
+          <div
+            className="mt-3 flex gap-1.5"
+            aria-label={`Progresso ripetizioni ${completedCount} di ${totalSets}`}
+          >
+            {exercise.sets.map((set) => (
+              <span
+                key={set.setNumber}
+                className={`h-1.5 flex-1 rounded-full ${
+                  set.completed ? 'bg-accent' : 'bg-interactive'
+                }`}
+              />
+            ))}
+          </div>
+
+          <button
+            type="button"
+            data-feedback="step"
+            onClick={() => {
+              if (allCompleted) {
+                if (canRestoreTimedExercise) {
+                  onRestoreTimedExercise(exerciseIndex)
+                } else {
+                  onFinishTimedExercise(exerciseIndex)
+                }
+                return
+              }
+              setTimerPopupState({ isOpen: true, request: openTimerRequest })
+              if (!hasStarted) toggleTimer()
+            }}
+            className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-[var(--theme-radius-md)] bg-accent px-4 py-3 text-sm font-bold text-text-on-accent shadow-sm active:scale-[0.98]"
+          >
+            {allCompleted ? (
+              canRestoreTimedExercise ? (
+                <RotateCcw className="h-4 w-4" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" />
+              )
+            ) : (
+              <Play className="h-4 w-4" fill="currentColor" />
+            )}
+            {allCompleted
+              ? canRestoreTimedExercise
+                ? 'Ripristina esercizio'
+                : 'Termina esercizio'
+              :               hasStarted
+                ? 'Apri timer'
+                : 'Inizia esercizio'}
+          </button>
+        </section>
+
+        {isTimerPopupOpen ? (
+          <TimerPopup onClose={closeTimerPopup}>{timerContent}</TimerPopup>
+        ) : null}
+      </>
     )
   }
 
@@ -321,7 +1096,6 @@ export function ExerciseCard({
                     type="number"
                     inputMode="decimal"
                     step="0.5"
-                    autoFocus
                     value={editingField.draft}
                     onChange={(e) =>
                       setEditingField({
@@ -400,7 +1174,6 @@ export function ExerciseCard({
                   <input
                     type="number"
                     inputMode="numeric"
-                    autoFocus
                     value={editingField.draft}
                     onChange={(e) =>
                       setEditingField({

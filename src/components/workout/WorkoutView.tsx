@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Dumbbell, Play, Sun, SunDim, Trash2 } from 'lucide-react'
-import type { ActiveWorkout, WorkoutPlan } from '../../types/workout'
+import type {
+  ActiveWorkout,
+  TimedExerciseDisplay,
+  WorkoutPlan,
+} from '../../types/workout'
 import { formatDurationMinutes } from '../../utils/date'
 import { getWorkoutProgress, type LastExerciseRecord } from '../../utils/workoutHelpers'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -20,6 +24,7 @@ interface WorkoutViewProps {
   wakeLockSupported: boolean
   wakeLockEnabled: boolean
   wakeLockActive: boolean
+  openTimedTimerRequest: number
   onToggleWakeLock: () => void
   onStartPlan: (planId: string) => void
   onUpdateSet: (
@@ -28,6 +33,11 @@ interface WorkoutViewProps {
     weight: number,
     reps: number,
   ) => void
+  onCompleteTimedSet: (exerciseIndex: number) => CompleteSetOutcome | null
+  onFinishTimedExercise: (exerciseIndex: number) => CompleteSetOutcome | null
+  onRestoreTimedExercise: (exerciseIndex: number) => void
+  onTimedExerciseStart: () => void
+  onTimerDisplayChange: (display: TimedExerciseDisplay | null) => void
   onCompleteNextSet: (exerciseIndex: number) => CompleteSetOutcome | null
   onUndoLastSet: (exerciseIndex: number) => void
   onAddSet: (exerciseIndex: number) => void
@@ -68,9 +78,15 @@ export function WorkoutView({
   wakeLockSupported,
   wakeLockEnabled,
   wakeLockActive,
+  openTimedTimerRequest,
   onToggleWakeLock,
   onStartPlan,
   onUpdateSet,
+  onCompleteTimedSet,
+  onFinishTimedExercise,
+  onRestoreTimedExercise,
+  onTimedExerciseStart,
+  onTimerDisplayChange,
   onCompleteNextSet,
   onUndoLastSet,
   onAddSet,
@@ -85,6 +101,10 @@ export function WorkoutView({
     sessionId: string
     index: number
   } | null>(null)
+  const [timedExerciseFlow, setTimedExerciseFlow] = useState<{
+    sessionId: string
+    restorableIds: string[]
+  }>({ sessionId: '', restorableIds: [] })
 
   const cardRefs = useRef<Array<HTMLElement | null>>([])
   const sessionId = activeWorkout?.sessionId ?? null
@@ -96,12 +116,19 @@ export function WorkoutView({
           Math.max(0, (activeWorkout?.exercises.length ?? 1) - 1),
         )
       : findFirstIncompleteIndex(activeWorkout)
+  const activeExercise = activeWorkout?.exercises[activeExerciseIndex]
 
   useEffect(() => {
     if (!activeWorkout) return
     const id = window.setInterval(() => setNowTick(Date.now()), 30000)
     return () => window.clearInterval(id)
   }, [activeWorkout])
+
+  useEffect(() => {
+    if (!activeExercise || activeExercise.mode !== 'timed') {
+      onTimerDisplayChange(null)
+    }
+  }, [activeExercise, onTimerDisplayChange])
 
   if (!activeWorkout) {
     return (
@@ -151,8 +178,10 @@ export function WorkoutView({
   const allExercisesDone =
     progress.totalSets > 0 && progress.completedSets === progress.totalSets
 
-  const handleCompleteSet = (exerciseIndex: number) => {
-    const outcome = onCompleteNextSet(exerciseIndex)
+  const handleSetCompletion = (
+    exerciseIndex: number,
+    outcome: CompleteSetOutcome | null,
+  ) => {
     if (!outcome) return
 
     if (outcome.isExerciseNowCompleted) {
@@ -169,6 +198,98 @@ export function WorkoutView({
     }
   }
 
+  const handleCompleteSet = (exerciseIndex: number) => {
+    handleSetCompletion(exerciseIndex, onCompleteNextSet(exerciseIndex))
+  }
+
+  const handleCompleteTimedSet = (exerciseIndex: number) => {
+    setSelection({ sessionId: activeWorkout.sessionId, index: exerciseIndex })
+    onCompleteTimedSet(exerciseIndex)
+  }
+
+  const handleFinishTimedExercise = (exerciseIndex: number) => {
+    const outcome = onFinishTimedExercise(exerciseIndex)
+    if (!outcome) return
+
+    const exercise = activeWorkout.exercises[exerciseIndex]
+    if (exercise?.mode === 'timed') {
+      setTimedExerciseFlow((current) => {
+        const flow =
+          current.sessionId === activeWorkout.sessionId
+            ? current
+            : { sessionId: activeWorkout.sessionId, restorableIds: [] }
+        return {
+          sessionId: activeWorkout.sessionId,
+          restorableIds: flow.restorableIds.includes(exercise.exerciseId)
+            ? flow.restorableIds
+            : [...flow.restorableIds, exercise.exerciseId],
+        }
+      })
+    }
+
+    handleSetCompletion(exerciseIndex, outcome)
+  }
+
+  const handleRestoreTimedExercise = (exerciseIndex: number) => {
+    const exercise = activeWorkout.exercises[exerciseIndex]
+    if (!exercise || exercise.mode !== 'timed') return
+
+    setTimedExerciseFlow((current) => {
+      const flow =
+        current.sessionId === activeWorkout.sessionId
+          ? current
+          : { sessionId: activeWorkout.sessionId, restorableIds: [] }
+      return {
+        sessionId: activeWorkout.sessionId,
+        restorableIds: flow.restorableIds.filter((id) => id !== exercise.exerciseId),
+      }
+    })
+    onRestoreTimedExercise(exerciseIndex)
+  }
+
+  const renderExerciseCard = (
+    exercise: ActiveWorkout['exercises'][number],
+    exerciseIndex: number,
+  ) => (
+    <ExerciseCard
+      key={`${exercise.exerciseId}-${exerciseIndex}`}
+      exercise={exercise}
+      exerciseIndex={exerciseIndex}
+      isActive={exerciseIndex === activeExerciseIndex}
+      openTimerRequest={openTimedTimerRequest}
+      canRestoreTimedExercise={
+        timedExerciseFlow.sessionId === activeWorkout.sessionId &&
+        timedExerciseFlow.restorableIds.includes(exercise.exerciseId)
+      }
+      cardRef={(el) => {
+        cardRefs.current[exerciseIndex] = el
+      }}
+      lastRecord={getExerciseHistory(
+        exercise.exerciseId,
+        exercise.exerciseName,
+      )}
+      onSelectExercise={(idx) => {
+        setSelection({ sessionId: activeWorkout.sessionId, index: idx })
+        window.requestAnimationFrame(() => {
+          cardRefs.current[idx]?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'nearest',
+          })
+        })
+      }}
+      onUpdateSet={onUpdateSet}
+      onCompleteNextSet={handleCompleteSet}
+      onCompleteTimedSet={handleCompleteTimedSet}
+      onFinishTimedExercise={handleFinishTimedExercise}
+      onRestoreTimedExercise={handleRestoreTimedExercise}
+      onTimedExerciseStart={onTimedExerciseStart}
+      onTimerDisplayChange={onTimerDisplayChange}
+      onUndoLastSet={onUndoLastSet}
+      onAddSet={onAddSet}
+      onRemoveSet={onRemoveSet}
+    />
+  )
+
   return (
     <div className="space-y-4">
       {/* Compact Session Status & Wake Lock Strip */}
@@ -177,7 +298,7 @@ export function WorkoutView({
           <div className="flex items-center gap-4 text-xs tabular-nums">
             <div>
               <span className="block text-[10px] uppercase tracking-wider text-text-muted">
-                Serie
+                Completati
               </span>
               <span className="text-sm font-bold text-text-primary">
                 {progress.completedSets}/{progress.totalSets}
@@ -234,33 +355,7 @@ export function WorkoutView({
       {/* Single-Box Exercise Cards */}
       <div className="space-y-3">
         {activeWorkout.exercises.map((exercise, exIndex) => (
-          <ExerciseCard
-            key={`${exercise.exerciseId}-${exIndex}`}
-            exercise={exercise}
-            exerciseIndex={exIndex}
-            isActive={exIndex === activeExerciseIndex}
-            cardRef={(el) => {
-              cardRefs.current[exIndex] = el
-            }}
-            lastRecord={getExerciseHistory(
-              exercise.exerciseId,
-              exercise.exerciseName,
-            )}
-            onSelectExercise={(idx) => {
-              setSelection({ sessionId: activeWorkout.sessionId, index: idx })
-              window.requestAnimationFrame(() => {
-                cardRefs.current[idx]?.scrollIntoView({
-                  behavior: 'smooth',
-                  block: 'nearest',
-                })
-              })
-            }}
-            onUpdateSet={onUpdateSet}
-            onCompleteNextSet={handleCompleteSet}
-            onUndoLastSet={onUndoLastSet}
-            onAddSet={onAddSet}
-            onRemoveSet={onRemoveSet}
-          />
+          renderExerciseCard(exercise, exIndex)
         ))}
       </div>
 
