@@ -152,10 +152,23 @@ export function App() {
     exerciseIndex: number,
     isTimedSet: boolean,
     finishTimedExercise = false,
-  ): { isExerciseNowCompleted: boolean } | null => {
+  ) => {
     if (!isTimedSet) unlockAudio()
     const workoutBefore = store.activeWorkout
-    const result = finishTimedExercise
+    // Il tipo del risultato è unione di due forme (serie singole / esercizio
+    // a tempo completo): lo normalizziamo qui con campi opzionali, così il
+    // resto della funzione può leggere i valori della struttura "a serie".
+    const result: {
+      completedSetNumber: number
+      totalSets: number
+      isExerciseNowCompleted: boolean
+      restSeconds: number
+      exerciseName: string
+      timedStructure?: 'rounds' | 'sets'
+      roundsPerSet?: number
+      isTimedSetCompleted?: boolean
+      isLastSetOfExercise?: boolean
+    } | null = finishTimedExercise
       ? store.completeTimedExercise(exerciseIndex)
       : store.completeNextSet(exerciseIndex)
     if (!result || !workoutBefore) return null

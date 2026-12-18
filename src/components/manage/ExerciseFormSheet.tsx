@@ -105,7 +105,6 @@ const SETS_MIN = 1
 const SETS_MAX = 10
 const ROUNDS_MIN = 1
 const ROUNDS_MAX = 20
-const WEIGHT_STEP_OPTIONS = [0.5, 1, 2, 2.5, 5] as const
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -276,7 +275,7 @@ export function ExerciseFormSheet({
   const useStructuredSets = mode === 'timed' && timedStructure === 'sets'
   const totalRoundsCount = useStructuredSets ? setCount * rounds : rounds
   const transitionText =
-    timedStructure === 'rest' ? 'recupero' : 'cambio lato'
+    transitionLabel === 'rest' ? 'recupero' : 'cambio lato'
   // Il recupero dopo l'ultima serie non viene proposto: si conta quindi uno in meno.
   const setRestCount = useStructuredSets ? Math.max(0, setCount - 1) : 0
   const previewTotalSeconds =
@@ -389,7 +388,11 @@ export function ExerciseFormSheet({
     setDefaultWeight(clampWeight(preset.defaultWeight))
     setTimerSeconds(clampTimerSeconds(preset.timerSeconds ?? 30))
     setRepeatCount(clampRepeatCount(preset.repeatCount ?? 3))
-    setTimedStructure(preset.timedStructure ?? 'rounds')
+    // Il catalogo non contiene mai timedStructure: il preset di un esercizio
+    // del catalogo resta 'rounds' (default).
+    setTimedStructure(
+      preset.source === 'user' ? preset.item.timedStructure ?? 'rounds' : 'rounds',
+    )
     setChangeSeconds(clampChangeSeconds(preset.changeSeconds ?? 0))
     setTransitionLabel(preset.transitionLabel ?? 'change')
     clearPresetFeedback(...PRESET_GROUPS)

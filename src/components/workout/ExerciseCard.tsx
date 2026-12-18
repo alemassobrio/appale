@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronRight,
   History,
+  Layers,
   Minus,
   Pause,
   Plus,
@@ -836,8 +837,10 @@ export function ExerciseCard({
           aria-valuenow={completedCount}
           className="flex w-full gap-1.5"
         >
-          {(isStructuredSets ? Array.from({ length: totalSetsCount }) : exercise.sets.map((s) => s.setNumber)).map(
-            (setNumber, groupIndex) => {
+          {(isStructuredSets
+            ? Array.from({ length: totalSetsCount }, (_, i) => i + 1)
+            : exercise.sets.map((s) => s.setNumber)
+          ).map((setNumber, groupIndex) => {
             const isCurrent = isStructuredSets
               ? groupIndex === Math.floor(activeSetIndex / roundsPerSet) &&
                 !isLastSet
@@ -866,8 +869,7 @@ export function ExerciseCard({
                 }`}
               />
             )
-            },
-          )}
+          })}
         </div>
 
         <div className="flex flex-col items-center">

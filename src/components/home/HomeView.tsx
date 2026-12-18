@@ -187,7 +187,7 @@ export function HomeView({
                   const roundsPerSet = Math.max(1, Math.round(ex.repeatCount ?? 1))
                   return acc + Math.max(1, Math.ceil(ex.sets / roundsPerSet))
                 }
-                return ex.mode === 'timed' ? 0 : ex.sets
+                return acc + ex.sets
               }, 0)
               const totalRounds = plan.exercises.reduce(
                 (acc, ex) =>

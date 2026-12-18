@@ -522,8 +522,8 @@ export function useWorkoutStore() {
           const duplicatedExercise: Exercise = {
             ...exerciseToDuplicate,
             id: createId('ex'),
-            supersetId: undefined,
           }
+          delete duplicatedExercise.supersetId
           const exercises = [...p.exercises]
           exercises.splice(exerciseIndex + 1, 0, duplicatedExercise)
 
@@ -575,7 +575,10 @@ export function useWorkoutStore() {
             exercises: p.exercises.map((ex) => {
               if (exerciseIds.includes(ex.id)) return { ...ex, supersetId }
               // un esercizio che entra in un gruppo esce dal precedente
-              return ex.supersetId ? { ...ex, supersetId: undefined } : ex
+              if (!ex.supersetId) return ex
+              const copy: Exercise = { ...ex }
+              delete copy.supersetId
+              return copy
             }),
           }
         }),
@@ -593,11 +596,13 @@ export function useWorkoutStore() {
           ? {
               ...p,
               updatedAt: now,
-              exercises: p.exercises.map((ex) =>
-                ex.supersetId === supersetId
-                  ? { ...ex, supersetId: undefined }
-                  : ex,
-              ),
+              exercises: p.exercises.map((ex) => {
+                if (ex.supersetId !== supersetId) return ex
+                // Il campo va rimosso, non impostato a undefined.
+                const copy: Exercise = { ...ex }
+                delete copy.supersetId
+                return copy
+              }),
             }
           : p,
       ),

@@ -250,11 +250,24 @@ export function WorkoutView({
   const renderExerciseCard = (
     exercise: ActiveWorkout['exercises'][number],
     exerciseIndex: number,
+    supersetMembers: ActiveWorkout['exercises'],
   ) => (
     <ExerciseCard
       key={`${exercise.exerciseId}-${exerciseIndex}`}
       exercise={exercise}
       exerciseIndex={exerciseIndex}
+      supersetPosition={
+        supersetMembers.length > 1
+          ? supersetMembers.findIndex(
+              (member) => member.exerciseId === exercise.exerciseId,
+            ) + 1
+          : null
+      }
+      supersetNames={
+        supersetMembers.length > 1
+          ? supersetMembers.map((member) => member.exerciseName)
+          : null
+      }
       isActive={exerciseIndex === activeExerciseIndex}
       openTimerRequest={openTimedTimerRequest}
       canRestoreTimedExercise={
@@ -354,9 +367,18 @@ export function WorkoutView({
 
       {/* Single-Box Exercise Cards */}
       <div className="space-y-3">
-        {activeWorkout.exercises.map((exercise, exIndex) => (
-          renderExerciseCard(exercise, exIndex)
-        ))}
+        {activeWorkout.exercises.map((exercise, exIndex) =>
+          renderExerciseCard(
+            exercise,
+            exIndex,
+            exercise.supersetId
+              ? activeWorkout.exercises.filter(
+                  (candidate) =>
+                    candidate.supersetId === exercise.supersetId,
+                )
+              : [],
+          ),
+        )}
       </div>
 
       {/* All Completed Banner */}
