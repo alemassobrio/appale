@@ -389,9 +389,12 @@ export function ExerciseFormSheet({
     setTimerSeconds(clampTimerSeconds(preset.timerSeconds ?? 30))
     setRepeatCount(clampRepeatCount(preset.repeatCount ?? 3))
     // Il catalogo non contiene mai timedStructure: il preset di un esercizio
-    // del catalogo resta 'rounds' (default).
+    // del catalogo resta 'rounds' (default). `source`/`item` appartengono al
+    // suggestion, non al suo item: la verifica va sul suggerimento.
     setTimedStructure(
-      preset.source === 'user' ? preset.item.timedStructure ?? 'rounds' : 'rounds',
+      suggestion.source === 'user'
+        ? suggestion.item.timedStructure ?? 'rounds'
+        : 'rounds',
     )
     setChangeSeconds(clampChangeSeconds(preset.changeSeconds ?? 0))
     setTransitionLabel(preset.transitionLabel ?? 'change')

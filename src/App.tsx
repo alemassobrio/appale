@@ -218,10 +218,10 @@ export function App() {
       result.isLastSetOfExercise !== true
     const totalSetsCount =
       result.timedStructure === 'sets'
-        ? Math.ceil(result.totalSets / Math.max(1, result.roundsPerSet))
+        ? Math.ceil(result.totalSets / Math.max(1, result.roundsPerSet ?? 1))
         : result.totalSets
     const completedSetsCount = Math.ceil(
-      result.completedSetNumber / Math.max(1, result.roundsPerSet),
+      result.completedSetNumber / Math.max(1, result.roundsPerSet ?? 1),
     )
     const setLabel = isBetweenSets
       ? `Serie ${completedSetsCount}/${totalSetsCount}`
