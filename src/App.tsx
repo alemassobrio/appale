@@ -179,37 +179,83 @@ export function App() {
     }
 
     const timerIntervalFinished = isTimedSet && !finishTimedExercise
-    const allWorkoutCompleted =
-      result.isExerciseNowCompleted && nextExercise === null
+    // Collezioniamo gli esercizi con round ancora da completare (nell'ordine
+    // dell'allenamento), così il recupero viene proposto sempre tra esercizi
+    // consecutivi e non salta quelli già conclusi.
+    const remainingExerciseIndexes = workoutBefore.exercises
+      .map((exercise, index) => ({ exercise, index }))
+      .filter(({ exercise }) => exercise.sets.some((set) => !set.completed))
+      .map(({ index }) => index)
+    const currentIsRemaining = remainingExerciseIndexes.includes(exerciseIndex)
+    const nextRemainingExerciseIndex = currentIsRemaining
+      ? remainingExerciseIndexes.find((index) => index > exerciseIndex)
+      : remainingExerciseIndexes[0]
+    const nextRemainingExercise =
+      nextRemainingExerciseIndex === undefined
+        ? null
+        : workoutBefore.exercises[nextRemainingExerciseIndex]
+    const allWorkoutCompleted = nextRemainingExercise === null
+
+    // Modalità "a serie": il recupero va proposto quando termina l'ultimo
+    // round di una serie e ne segue un'altra. Il numero di serie totali è
+    // `sets / round per serie`, non `sets` (che conta i round).
+    const isBetweenSets =
+      timerIntervalFinished &&
+      result.isTimedSetCompleted === true &&
+      result.isLastSetOfExercise !== true
+    const totalSetsCount =
+      result.timedStructure === 'sets'
+        ? Math.ceil(result.totalSets / Math.max(1, result.roundsPerSet))
+        : result.totalSets
+    const completedSetsCount = Math.ceil(
+      result.completedSetNumber / Math.max(1, result.roundsPerSet),
+    )
+    const setLabel = isBetweenSets
+      ? `Serie ${completedSetsCount}/${totalSetsCount}`
+      : `Serie ${result.completedSetNumber + 1}/${result.totalSets}`
 
     if (result.isExerciseNowCompleted) {
       if (timerIntervalFinished) {
-        setTimedExerciseActive(true)
+        // Con la struttura "a serie" il recupero è in corso: la barra del
+        // timer resta nascosta finché non riprende l'utente.
+        setTimedExerciseActive(isTimedSet ? isBetweenSets : true)
+        if (isTimedSet && isBetweenSets) setTimedExerciseDisplay(null)
       } else {
-        const nextIsTimed = nextExercise?.mode === 'timed'
+        const nextIsTimed = nextRemainingExercise?.mode === 'timed'
         setTimedExerciseActive(nextIsTimed)
         setTimedExerciseDisplay(null)
       }
     } else if (isTimedSet) {
-      setTimedExerciseActive(true)
+      setTimedExerciseActive(isBetweenSets)
+      setTimedExerciseDisplay(null)
     }
 
-    if (timerIntervalFinished) {
-      restTimer.stop()
-    } else if (allWorkoutCompleted) {
-      restTimer.stop()
-    } else if (result.isExerciseNowCompleted && nextExercise) {
-      if (nextExercise.mode === 'timed') {
-        restTimer.stop()
+    const restSeconds = Math.round(result.restSeconds ?? 0)
+    if (isTimedSet) {
+      if (isBetweenSets && restSeconds > 0) {
+        restTimer.start(
+          restSeconds,
+          `${result.exerciseName} · ${setLabel}`,
+        )
+      } else if (restSeconds > 0 && nextRemainingExercise) {
+        restTimer.start(
+          restSeconds,
+          `Prossimo: ${nextRemainingExercise.exerciseName}`,
+        )
       } else {
-        restTimer.start(result.restSeconds, `Prossimo: ${nextExercise.exerciseName}`)
+        restTimer.stop()
       }
-    } else if (isTimedSet) {
+    } else if (result.isExerciseNowCompleted && nextRemainingExercise) {
+      restTimer.start(
+        restSeconds,
+        `Prossimo: ${nextRemainingExercise.exerciseName}`,
+      )
+    } else if (allWorkoutCompleted || restSeconds <= 0) {
       restTimer.stop()
     } else {
       restTimer.start(
-        result.restSeconds,
-        `${result.exerciseName} · Serie ${result.completedSetNumber + 1}/${result.totalSets}`,
+        restSeconds,
+        `${result.exerciseName} · ${setLabel}`,
       )
     }
 
@@ -226,6 +272,9 @@ export function App() {
     completeSet(exerciseIndex, true, true)
 
   const handleTimedExerciseStart = () => {
+    // Il recupero tra le serie (struttura "a serie") deve restare visibile:
+    // la scheda avvisa che è pronto il blocco di round successivo.
+    if (restTimer.isActive || restTimer.justFinished) return
     setTimedExerciseActive(true)
     restTimer.stop()
   }
@@ -424,7 +473,13 @@ export function App() {
                     <span className="block truncate text-xs text-text-secondary">
                       {timedExerciseDisplay.isCompleted
                         ? 'Esercizio completato · Apri timer'
-                        : `${timedExerciseDisplay.phase === 'change' ? (timedExerciseDisplay.transitionLabel === 'rest' ? 'Recupero intervallo' : 'Cambio lato') : 'Lavoro'} · Round ${timedExerciseDisplay.roundNumber}/${timedExerciseDisplay.totalRounds} · ${timedExerciseDisplay.isPaused ? 'in pausa' : 'in corso'}`}
+                        : `${timedExerciseDisplay.phase === 'change' ? (timedExerciseDisplay.transitionLabel === 'rest' ? 'Recupero intervallo' : 'Cambio lato') : 'Lavoro'}${
+                            timedExerciseDisplay.timedStructure === 'sets' &&
+                            timedExerciseDisplay.setNumber !== undefined &&
+                            timedExerciseDisplay.totalSets !== undefined
+                              ? ` · Serie ${timedExerciseDisplay.setNumber}/${timedExerciseDisplay.totalSets} · Round ${timedExerciseDisplay.roundNumber}/${timedExerciseDisplay.totalRounds}`
+                              : ` · Round ${timedExerciseDisplay.roundNumber}/${timedExerciseDisplay.totalRounds}`
+                          } · ${timedExerciseDisplay.isPaused ? 'in pausa' : 'in corso'}`}
                     </span>
                   </span>
                 </span>
@@ -578,6 +633,8 @@ export function App() {
             onDeleteExercise={store.deleteExercise}
             onDuplicateExercise={store.duplicateExercise}
             onReorderExercise={store.reorderExercise}
+            onCreateSuperset={store.createSuperset}
+            onUngroupSuperset={store.ungroupSuperset}
           />
         </div>
       ) : null}

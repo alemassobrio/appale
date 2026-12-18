@@ -153,6 +153,13 @@ export function useWorkoutStore() {
       isExerciseNowCompleted: boolean
       restSeconds: number
       exerciseName: string
+      timedStructure?: 'rounds' | 'sets'
+      /** Round per serie nella struttura "a serie" (altrimenti 1). */
+      roundsPerSet: number
+      /** True se è terminato un blocco di round (una serie) in modalità "a serie". */
+      isTimedSetCompleted: boolean
+      /** True se la serie terminata è anche l'ultima dell'esercizio. */
+      isLastSetOfExercise: boolean
     } | null => {
       if (!activeWorkout) return null
       const currentEx = activeWorkout.exercises[exerciseIndex]
@@ -166,12 +173,28 @@ export function useWorkoutStore() {
         currentEx.sets.filter((s) => s.completed).length + 1
       const isExerciseNowCompleted = completedAfter >= currentEx.sets.length
 
+      const isTimedExercise = currentEx.mode === 'timed'
+      const timedStructure = isTimedExercise
+        ? currentEx.timedStructure ?? 'rounds'
+        : undefined
+      const roundsPerSet = isTimedExercise
+        ? Math.max(1, Math.round(currentEx.repeatCount ?? 1))
+        : 1
+      // Con la struttura "a serie" il recupero si inserisce quando termina
+      // l'ultimo round di una serie, non a ogni singolo round.
+      const isTimedSetCompleted =
+        timedStructure === 'sets' && (nextSetIndex + 1) % roundsPerSet === 0
+
       const outcome = {
         completedSetNumber: targetSet.setNumber,
         totalSets: currentEx.sets.length,
         isExerciseNowCompleted,
         restSeconds: currentEx.restSeconds,
         exerciseName: currentEx.exerciseName,
+        timedStructure,
+        roundsPerSet,
+        isTimedSetCompleted,
+        isLastSetOfExercise: isTimedSetCompleted && isExerciseNowCompleted,
       }
 
       setActiveWorkout((prev) => {
@@ -494,9 +517,12 @@ export function useWorkoutStore() {
           if (exerciseIndex === -1) return p
 
           const exerciseToDuplicate = p.exercises[exerciseIndex]
+          // La copia non appartiene al superset dell'originale: è un esercizio
+          // nuovo e autonomo.
           const duplicatedExercise: Exercise = {
             ...exerciseToDuplicate,
             id: createId('ex'),
+            supersetId: undefined,
           }
           const exercises = [...p.exercises]
           exercises.splice(exerciseIndex + 1, 0, duplicatedExercise)
@@ -525,6 +551,58 @@ export function useWorkoutStore() {
     },
     [],
   )
+
+  /**
+   * Superset: raggruppa gli esercizi selezionati (almeno 2) assegnando loro lo
+   * stesso `supersetId`. L'ordine di esecuzione dentro il gruppo è l'ordine in
+   * cui gli esercizi appaiono nella lista `exercises`; l'utente puòriordinarli
+   * con le frecce su/giù e il gruppo si aggiorna di conseguenza.
+   */
+  const createSuperset = useCallback(
+    (planId: string, exerciseIds: string[]) => {
+      if (exerciseIds.length < 2) return
+      const now = new Date().toISOString()
+      setPlans((prev) =>
+        prev.map((p) => {
+          if (p.id !== planId) return p
+          if (!exerciseIds.every((id) => p.exercises.some((ex) => ex.id === id)))
+            return p
+
+          const supersetId = createId('ss')
+          return {
+            ...p,
+            updatedAt: now,
+            exercises: p.exercises.map((ex) => {
+              if (exerciseIds.includes(ex.id)) return { ...ex, supersetId }
+              // un esercizio che entra in un gruppo esce dal precedente
+              return ex.supersetId ? { ...ex, supersetId: undefined } : ex
+            }),
+          }
+        }),
+      )
+    },
+    [],
+  )
+
+  /** Scioglie un superset: gli esercizi restano nella lista ma senza gruppo. */
+  const ungroupSuperset = useCallback((planId: string, supersetId: string) => {
+    const now = new Date().toISOString()
+    setPlans((prev) =>
+      prev.map((p) =>
+        p.id === planId
+          ? {
+              ...p,
+              updatedAt: now,
+              exercises: p.exercises.map((ex) =>
+                ex.supersetId === supersetId
+                  ? { ...ex, supersetId: undefined }
+                  : ex,
+              ),
+            }
+          : p,
+      ),
+    )
+  }, [])
 
   // --- Backup & Reset ---
   const exportBackup = useCallback((): AppBackupPayload => {
@@ -615,6 +693,8 @@ export function useWorkoutStore() {
     deleteExercise,
     duplicateExercise,
     reorderExercise,
+    createSuperset,
+    ungroupSuperset,
     exportBackup,
     importBackupFromJson,
     importSharedPlans,

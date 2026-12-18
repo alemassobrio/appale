@@ -233,13 +233,20 @@ function normalizeExerciseSessionLog(
     ),
     repeatCount: Math.max(
       1,
-      Math.round(positiveNumber(exercise.repeatCount, sets.length || 3)),
+      Math.min(20, Math.round(positiveNumber(exercise.repeatCount, sets.length || 3))),
     ),
     changeSeconds:
-      exercise.changeSeconds === 5 || exercise.changeSeconds === 10
-        ? exercise.changeSeconds
+      typeof exercise.changeSeconds === 'number' &&
+      Number.isFinite(exercise.changeSeconds) &&
+      exercise.changeSeconds >= 0 &&
+      exercise.changeSeconds <= 30
+        ? Math.round(exercise.changeSeconds)
         : 0,
     transitionLabel: exercise.transitionLabel === 'rest' ? 'rest' : 'change',
+    timedStructure: exercise.timedStructure === 'sets' ? 'sets' : 'rounds',
+    ...(typeof exercise.supersetId === 'string' && exercise.supersetId
+      ? { supersetId: exercise.supersetId }
+      : {}),
     sets,
   }
 }
@@ -402,8 +409,17 @@ export function validateAndParseBackup(jsonText: string): AppBackupPayload {
       repeatCount:
         typeof ex.repeatCount === 'number' ? Math.max(1, Math.round(ex.repeatCount)) : 3,
       changeSeconds:
-        ex.changeSeconds === 5 || ex.changeSeconds === 10 ? ex.changeSeconds : 0,
+        typeof ex.changeSeconds === 'number' &&
+        Number.isFinite(ex.changeSeconds) &&
+        ex.changeSeconds >= 0 &&
+        ex.changeSeconds <= 30
+          ? Math.round(ex.changeSeconds)
+          : 0,
       transitionLabel: ex.transitionLabel === 'rest' ? 'rest' : 'change',
+      timedStructure: ex.timedStructure === 'sets' ? 'sets' : 'rounds',
+      ...(typeof ex.supersetId === 'string' && ex.supersetId
+        ? { supersetId: ex.supersetId }
+        : {}),
     })),
   }))
 

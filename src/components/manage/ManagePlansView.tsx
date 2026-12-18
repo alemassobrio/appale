@@ -12,12 +12,14 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Layers,
   Pencil,
   Plus,
   Square,
   SquareCheckBig,
   StickyNote,
   Trash2,
+  X,
 } from 'lucide-react'
 import type {
   ExerciseDraft,
@@ -56,6 +58,10 @@ interface ManagePlansViewProps {
     index: number,
     direction: -1 | 1,
   ) => void
+  /** Crea un superset: almeno due esercizi, ordine di esecuzione = ordine in lista. */
+  onCreateSuperset: (planId: string, exerciseIds: string[]) => void
+  /** Scioglie un superset lasciando gli esercizi nella lista. */
+  onUngroupSuperset: (planId: string, supersetId: string) => void
 }
 
 export function ManagePlansView({
@@ -77,6 +83,8 @@ export function ManagePlansView({
   onDeleteExercise,
   onDuplicateExercise,
   onReorderExercise,
+  onCreateSuperset,
+  onUngroupSuperset,
 }: ManagePlansViewProps) {
   const importInputRef = useRef<HTMLInputElement | null>(null)
   const importHighlightTimerRef = useRef<number | null>(null)
@@ -101,6 +109,10 @@ export function ManagePlansView({
     | { kind: 'exercise'; planId: string; exercise: Exercise }
     | null
   >(null)
+  // Selezione multipla degli esercizi per creare un superset: l'ordine di
+  // selezione è l'ordine di esecuzione del gruppo.
+  const [supersetSelectionMode, setSupersetSelectionMode] = useState(false)
+  const [supersetSelectedIds, setSupersetSelectedIds] = useState<string[]>([])
 
   const selectedPlan = plans.find((p) => p.id === selectedPlanId) ?? null
 
@@ -226,6 +238,67 @@ export function ManagePlansView({
           <p className="mt-2 text-xs text-text-muted">
             {selectedPlan.exercises.length} esercizi configurati
           </p>
+          {selectedPlan.exercises.length >= 2 && !supersetSelectionMode ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSupersetSelectionMode(true)
+                setSupersetSelectedIds([])
+              }}
+              className="mt-2.5 flex min-h-9 items-center gap-1.5 rounded-[var(--theme-radius-sm)] bg-interactive px-3 text-xs font-semibold text-text-primary active:scale-95"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              Crea superset
+            </button>
+          ) : null}
+          {supersetSelectionMode ? (
+            <div className="mt-2.5 space-y-2 rounded-[var(--theme-radius-md)] border border-accent-border bg-accent-soft/40 p-3">
+              <p className="text-xs font-semibold text-accent">
+                Tocca gli esercizi in ordine: il primo che tocchi sarà il primo
+                da eseguire.
+              </p>
+              {supersetSelectedIds.length > 0 ? (
+                <p className="text-xs text-text-secondary">
+                  Selezionati:{' '}
+                  {supersetSelectedIds
+                    .map(
+                      (id) =>
+                        selectedPlan.exercises.find((ex) => ex.id === id)?.name,
+                    )
+                    .filter(Boolean)
+                    .join(' → ')}
+                </p>
+              ) : null}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={supersetSelectedIds.length < 2}
+                  onClick={() => {
+                    onCreateSuperset(selectedPlan.id, supersetSelectedIds)
+                    setSupersetSelectionMode(false)
+                    setSupersetSelectedIds([])
+                  }}
+                  className="flex min-h-9 items-center gap-1.5 rounded-[var(--theme-radius-sm)] bg-accent px-3 text-xs font-bold text-text-on-accent disabled:opacity-40"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  Crea superset
+                  {supersetSelectedIds.length >= 2
+                    ? ` (${supersetSelectedIds.length})`
+                    : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSupersetSelectionMode(false)
+                    setSupersetSelectedIds([])
+                  }}
+                  className="flex min-h-9 items-center rounded-[var(--theme-radius-sm)] bg-interactive px-3 text-xs font-semibold text-text-secondary"
+                >
+                  Annulla
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <div className="space-y-2.5">
@@ -234,19 +307,93 @@ export function ManagePlansView({
               Nessun esercizio in questa scheda. Aggiungine uno qui sotto.
             </div>
           ) : (
-            selectedPlan.exercises.map((ex, index) => (
+            selectedPlan.exercises.map((ex, index) => {
+              const supersetMembers = ex.supersetId
+                ? selectedPlan.exercises.filter(
+                    (candidate) => candidate.supersetId === ex.supersetId,
+                  )
+                : []
+              const isFirstOfSuperset =
+                ex.supersetId !== undefined &&
+                supersetMembers[0]?.id === ex.id
+              const supersetPosition = ex.supersetId
+                ? supersetMembers.findIndex((m) => m.id === ex.id) + 1
+                : 0
+              return (
               <div
                 key={ex.id}
-                className="rounded-[var(--theme-radius-lg)] border border-border-default bg-surface p-3.5"
+                className={`relative rounded-[var(--theme-radius-lg)] border bg-surface p-3.5 ${
+                  supersetSelectionMode
+                    ? supersetSelectedIds.includes(ex.id)
+                      ? 'border-accent ring-1 ring-accent'
+                      : 'border-border-default opacity-80'
+                    : ex.supersetId
+                      ? 'border-accent-border'
+                      : 'border-border-default'
+                }`}
               >
+                {supersetSelectionMode ? (
+                  <button
+                    type="button"
+                    aria-pressed={supersetSelectedIds.includes(ex.id)}
+                    aria-label={`Seleziona ${ex.name} per il superset`}
+                    onClick={() =>
+                      setSupersetSelectedIds((prev) =>
+                        prev.includes(ex.id)
+                          ? prev.filter((id) => id !== ex.id)
+                          : [...prev, ex.id],
+                      )
+                    }
+                    className="absolute right-3 top-3 flex h-6 w-6 items-center justify-center rounded-full bg-interactive text-text-muted"
+                  >
+                    {supersetSelectedIds.includes(ex.id) ? (
+                      <span className="text-xs font-bold text-accent">
+                        {supersetSelectedIds.indexOf(ex.id) + 1}
+                      </span>
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                ) : null}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
+                    {ex.supersetId ? (
+                      <p className="mb-1 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-accent">
+                        <Layers className="h-3.5 w-3.5" />
+                        Superset · {supersetPosition}/{supersetMembers.length}
+                        {isFirstOfSuperset ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUngroupSuperset(
+                                selectedPlan.id,
+                                ex.supersetId as string,
+                              )
+                            }
+                            className="ml-1 flex items-center gap-0.5 rounded-full bg-interactive px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-text-secondary"
+                          >
+                            <X className="h-3 w-3" />
+                            Sciogli
+                          </button>
+                        ) : null}
+                      </p>
+                    ) : null}
                     <h3 className="font-semibold text-text-primary">{ex.name}</h3>
                     <p className="mt-0.5 text-xs text-text-secondary tabular-nums">
                       {ex.mode === 'timed' ? (
                         <>
-                          {ex.repeatCount ?? ex.sets} round · {ex.timerSeconds ?? 30}s
-                          lavoro ·{' '}
+                          {ex.timedStructure === 'sets' ? (
+                            <>
+                              {ex.sets} serie × {ex.repeatCount ?? ex.sets} round da{' '}
+                              {ex.timerSeconds ?? 30}s
+                            </>
+                          ) : (
+                            <>
+                              {ex.repeatCount ?? ex.sets} round · {ex.timerSeconds ?? 30}s
+                              lavoro
+                            </>
+                          )}
+                          {' · '}
                           {ex.changeSeconds
                             ? `${ex.changeSeconds}s ${
                                 ex.transitionLabel === 'rest'
@@ -254,6 +401,14 @@ export function ManagePlansView({
                                   : 'cambio lato'
                               } tra i round`
                             : 'senza transizione'}
+                          {ex.timedStructure === 'sets' &&
+                          Math.max(1, ex.sets) > 1 &&
+                          ex.restSeconds > 0 ? (
+                            <>
+                              {' · '}
+                              {ex.restSeconds}s recupero tra le serie
+                            </>
+                          ) : null}
                         </>
                       ) : (
                         <>
@@ -339,7 +494,8 @@ export function ManagePlansView({
                   </div>
                 </div>
               </div>
-            ))
+              )
+            })
           )}
         </div>
 

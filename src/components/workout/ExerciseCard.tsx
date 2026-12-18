@@ -89,6 +89,11 @@ function TimerPopup({ onClose, children }: TimerPopupProps) {
 interface ExerciseCardProps {
   exercise: ExerciseSessionLog
   exerciseIndex: number
+  /** Ordine di esecuzione all'interno del superset (1-based), o null se
+   * l'esercizio non è in un gruppo. Serve a mostrare l'ordine dei nomi. */
+  supersetPosition: number | null
+  /** Nomi degli esercizi del superset in ordine di esecuzione. */
+  supersetNames: string[] | null
   isActive: boolean
   openTimerRequest: number
   canRestoreTimedExercise?: boolean
@@ -115,6 +120,8 @@ interface ExerciseCardProps {
 export function ExerciseCard({
   exercise,
   exerciseIndex,
+  supersetPosition,
+  supersetNames,
   isActive,
   openTimerRequest,
   canRestoreTimedExercise = false,
@@ -226,6 +233,55 @@ export function ExerciseCard({
   const activeSetIndex = nextSetIndex >= 0 ? nextSetIndex : Math.max(0, totalSets - 1)
   const currentSet = exercise.sets[activeSetIndex]
   const isTimed = exercise.mode === 'timed'
+  // Struttura "a serie": ogni serie contiene `roundsPerSet` round e tra le
+  // serie interviene il recupero `exercise.restSeconds` (gestito dall'App).
+  const roundsPerSet = isTimed
+    ? Math.max(1, Math.round(exercise.repeatCount ?? 1))
+    : 1
+  const isStructuredSets = isTimed && exercise.timedStructure === 'sets'
+  const totalSetsCount = isTimed ? Math.max(1, Math.ceil(totalSets / roundsPerSet)) : totalSets
+  const activeRoundIndex = isStructuredSets
+    ? ((activeSetIndex % roundsPerSet) + roundsPerSet) % roundsPerSet
+    : 0
+  // True quando il round in corso è l'ultimo di una serie: al termine tocca
+  // il recupero (gestito dall'App), non il round successivo.
+  const isLastRoundOfSet = isStructuredSets
+    ? activeRoundIndex + 1 >= roundsPerSet
+    : false
+  const currentSetNumber = activeSetIndex + 1
+  const setDisplayNumber = isStructuredSets
+    ? Math.floor(activeSetIndex / roundsPerSet) + 1
+    : currentSetNumber
+  const isLastSet = isStructuredSets
+    ? Math.floor(activeSetIndex / roundsPerSet) + 1 >= totalSetsCount
+    : currentSetNumber >= totalSetsCount
+  // True quando il round in corso è l'ultimo della sessione (dopo tocca il
+  // riposo finale o la chiusura dell'esercizio).
+  const isLastRoundOverall = isLastSet
+  // La transizione (cambio lato / recupero intervallo) si inserisce tra round
+  // consecutivi, mai dopo l'ultimo: tra due serie il recupero è già gestito
+  // dall'App, non serve un secondo cambio lato.
+  const transitionBetweenRounds =
+    isTimed && !isLastRoundOverall && (exercise.changeSeconds ?? 0) > 0
+  // Il cue di transizione (cambio lato / recupero intervallo) suona solo se
+  // dopo il round in corso esiste una transizione interna. Vive a scope
+  // componente perché compare anche nella dependency array dell'effect del
+  // timer: se restasse dentro la callback, la evaluation della dependency
+  // array (che avviene fuori, a ogni render) lancerebbe un ReferenceError.
+  const needsCue = isStructuredSets
+    ? activeRoundIndex + 1 < roundsPerSet ||
+      exercise.sets
+        .slice(activeSetIndex + 1)
+        .some((set) => !set.completed)
+    : exercise.sets
+        .slice(activeSetIndex + 1)
+        .some((set) => !set.completed)
+  // Il recupero tra le serie è gestito dall'App: dopo l'ultimo round di una
+  // serie il timer non deve proporre alcuna transizione interna.
+  const cueAfterRound = needsCue && !isLastRoundOfSet
+  const restBetweenSets = isStructuredSets
+    ? Math.max(0, Math.round(exercise.restSeconds ?? 0))
+    : 0
   const isTimerPopupOpen =
     isActive &&
     isTimed &&
@@ -244,8 +300,17 @@ export function ExerciseCard({
     if (!isActive || !isTimed || allCompleted || !currentSet) return
 
     const timerSeconds = Math.max(1, Math.round(exercise.timerSeconds ?? 30))
-    const changeSeconds = Math.max(0, Math.round(exercise.changeSeconds ?? 0))
+    const changeSeconds = transitionBetweenRounds
+      ? Math.max(0, Math.round(exercise.changeSeconds ?? 0))
+      : 0
     const shouldAutoStart = autoStartNextRepeatRef.current
+    const nextIndex = activeSetIndex + 1
+    const hasNextRound = isStructuredSets
+      ? nextIndex % roundsPerSet !== 0 &&
+        exercise.sets.slice(nextIndex).some((set) => !set.completed)
+      : exercise.sets
+          .slice(nextIndex)
+          .some((set) => !set.completed)
     const phase: TimerPhase =
       shouldAutoStart && changeSeconds > 0 ? 'change' : 'timer'
     const initialSeconds = phase === 'change' ? changeSeconds : timerSeconds
@@ -298,11 +363,11 @@ export function ExerciseCard({
         sessionChanged = true
       }
 
+      // Il suono di preavviso suona solo quando dopo questo round esiste una
+      // transizione interna (cambio lato / recupero intervallo).
       const nextRound =
-        current.phase === 'timer'
-          ? exercise.sets
-              .slice(activeSetIndex + 1)
-              .find((set) => !set.completed)
+        current.phase === 'timer' && cueAfterRound
+          ? (exercise.sets[activeSetIndex + 1] ?? undefined)
           : undefined
       const shouldCueBeforeEnd =
         current.phase === 'change' || nextRound !== undefined
@@ -329,10 +394,13 @@ export function ExerciseCard({
         return
       }
 
-      const hasNextRound = nextRound !== undefined
-      autoStartNextRepeatRef.current = hasNextRound
+      // Con la struttura a serie il recupero è gestito dall'App, quindi il
+      // suono di "fine esercizio" non suona qui; per il resto vale il solo
+      // ciclo di round senza transizione.
+      const hasNext = isStructuredSets ? false : hasNextRound
+      autoStartNextRepeatRef.current = hasNext
       setPendingAutoStartKey(
-        hasNextRound && nextRound
+        hasNext && nextRound
           ? `${exercise.exerciseId}:${exerciseIndex}:${nextRound.setNumber}:active`
           : '',
       )
@@ -344,7 +412,7 @@ export function ExerciseCard({
         isComplete: true,
       })
       timedSetCompleteRef.current(exerciseIndex)
-      if (hasNextRound) {
+      if (hasNext) {
         if (changeSeconds > 0) {
           triggerHaptic(15)
         }
@@ -371,6 +439,8 @@ export function ExerciseCard({
   }, [
     allCompleted,
     activeSetIndex,
+    cueAfterRound,
+    isLastRoundOfSet,
     currentSet,
     exercise.changeSeconds,
     exercise.exerciseId,
@@ -378,7 +448,9 @@ export function ExerciseCard({
     exercise.timerSeconds,
     exerciseIndex,
     isActive,
+    isStructuredSets,
     isTimed,
+    roundsPerSet,
     startWorkAfterSideChange,
     timerKey,
     updateTimerSession,
@@ -412,7 +484,9 @@ export function ExerciseCard({
     if (!isActive || !isTimed || !currentSet) return
     const roundNumber = allCompleted
       ? totalSets
-      : Math.min(activeSetIndex + 1, totalSets)
+      : isStructuredSets
+        ? activeRoundIndex + 1
+        : Math.min(activeSetIndex + 1, totalSets)
     timerDisplayChangeRef.current({
       exerciseId: exercise.exerciseId,
       exerciseName: exercise.exerciseName,
@@ -424,8 +498,12 @@ export function ExerciseCard({
       roundNumber,
       totalRounds: totalSets,
       transitionLabel: exercise.transitionLabel ?? 'change',
+      setNumber: setDisplayNumber,
+      totalSets: totalSetsCount,
+      timedStructure: exercise.timedStructure ?? 'rounds',
     })
   }, [
+    activeRoundIndex,
     activeSetIndex,
     allCompleted,
     currentSet,
@@ -434,12 +512,16 @@ export function ExerciseCard({
     displayedTimerPhase,
     exercise.exerciseId,
     exercise.exerciseName,
+    exercise.timedStructure,
     exercise.transitionLabel,
     isActive,
+    isStructuredSets,
     isTimed,
     isTimerPopupOpen,
     pendingAutoStartKey,
+    setDisplayNumber,
     totalSets,
+    totalSetsCount,
   ])
 
   if (!currentSet) return null
@@ -492,6 +574,24 @@ export function ExerciseCard({
         >
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
+              {supersetNames ? (
+                <p className="mb-1 flex flex-wrap items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-accent">
+                  <Layers className="h-3 w-3 shrink-0" />
+                  Superset
+                  {supersetNames.map((name, i) => (
+                    <span
+                      key={name}
+                      className={
+                        i + 1 === supersetPosition
+                          ? 'text-text-primary'
+                          : 'text-text-muted'
+                      }
+                    >
+                      {i + 1}. {name}
+                    </span>
+                  ))}
+                </p>
+              ) : null}
               <div className="flex items-center gap-2">
                 {allCompleted ? (
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-accent" />
@@ -543,8 +643,15 @@ export function ExerciseCard({
     const remainingSeconds = displayedRemainingSeconds
     const timerPhase = displayedTimerPhase
     const isTimerPaused = displayedTimerPaused
-    const transitionName =
-      exercise.transitionLabel === 'rest' ? 'recupero intervallo' : 'cambio lato'
+    const transitionName = isStructuredSets
+      ? activeRoundIndex + 1 < roundsPerSet
+        ? exercise.transitionLabel === 'rest'
+          ? 'recupero intervallo'
+          : 'cambio lato'
+        : 'recupero serie'
+      : exercise.transitionLabel === 'rest'
+        ? 'recupero intervallo'
+        : 'cambio lato'
     const phaseDurationSeconds =
       timerDisplay.key === timerKey
         ? timerDisplay.durationSeconds
@@ -562,12 +669,28 @@ export function ExerciseCard({
     const nextActionText = allCompleted
       ? 'Tutti i round sono stati completati'
       : timerPhase === 'change'
-        ? `Dopo: Lavoro · Round ${activeSetIndex + 1} (${exercise.timerSeconds ?? 30}s)`
-        : activeSetIndex + 1 < totalSets
-          ? (exercise.changeSeconds ?? 0) > 0
-            ? `Dopo questo round: ${transitionName} (${exercise.changeSeconds}s)`
-            : `Prossimo: Lavoro · Round ${activeSetIndex + 2} (${exercise.timerSeconds ?? 30}s)`
-          : 'Ultimo round'
+        ? isStructuredSets
+          ? activeRoundIndex + 1 < roundsPerSet
+            ? `Dopo: Lavoro · Round ${activeRoundIndex + 2} (${exercise.timerSeconds ?? 30}s)`
+            : `Dopo: Recupero ${restBetweenSets}s`
+          : `Dopo: Lavoro · Round ${activeRoundIndex + 1} (${exercise.timerSeconds ?? 30}s)`
+        : isStructuredSets
+          ? activeRoundIndex + 1 < roundsPerSet
+            ? (exercise.changeSeconds ?? 0) > 0
+              ? `Dopo questo round: ${
+                  exercise.transitionLabel === 'rest'
+                    ? 'recupero intervallo'
+                    : 'cambio lato'
+                } (${exercise.changeSeconds}s)`
+              : `Prossimo: Lavoro · Round ${activeRoundIndex + 2} (${exercise.timerSeconds ?? 30}s)`
+            : isLastSet
+              ? 'Ultimo round della serie'
+              : `Dopo questo round: recupero ${restBetweenSets}s`
+          : activeSetIndex + 1 < totalSets
+            ? (exercise.changeSeconds ?? 0) > 0
+              ? `Dopo questo round: ${transitionName} (${exercise.changeSeconds}s)`
+              : `Prossimo: Lavoro · Round ${activeSetIndex + 2} (${exercise.timerSeconds ?? 30}s)`
+            : 'Ultimo round'
     const hasStarted =
       timerDisplay.key === timerKey && timerDisplay.hasStarted
 
@@ -693,7 +816,11 @@ export function ExerciseCard({
                   : 'Lavoro'}
             </span>
             <span className="text-sm font-bold tabular-nums text-text-primary">
-              Round {allCompleted ? totalSets : activeSetIndex + 1} di {totalSets}
+              {isStructuredSets
+                ? allCompleted
+                  ? `Serie ${totalSetsCount} di ${totalSetsCount} completate`
+                  : `Serie ${setDisplayNumber} di ${totalSetsCount} · Round ${activeRoundIndex + 1} di ${roundsPerSet}`
+                : `Round ${allCompleted ? totalSets : activeSetIndex + 1} di ${totalSets}`}
             </span>
           </div>
           <p className="text-center text-xs font-medium text-text-secondary">
@@ -709,21 +836,38 @@ export function ExerciseCard({
           aria-valuenow={completedCount}
           className="flex w-full gap-1.5"
         >
-          {exercise.sets.map((set, index) => {
-            const isCurrent = !set.completed && index === activeSetIndex
+          {(isStructuredSets ? Array.from({ length: totalSetsCount }) : exercise.sets.map((s) => s.setNumber)).map(
+            (setNumber, groupIndex) => {
+            const isCurrent = isStructuredSets
+              ? groupIndex === Math.floor(activeSetIndex / roundsPerSet) &&
+                !isLastSet
+              : !exercise.sets[groupIndex]?.completed &&
+                groupIndex === activeSetIndex
             return (
               <span
-                key={set.setNumber}
+                key={setNumber}
                 className={`h-1.5 flex-1 rounded-full transition-colors ${
-                  set.completed
-                    ? 'bg-accent'
-                    : isCurrent
-                      ? 'bg-accent/45 ring-1 ring-accent'
-                      : 'bg-interactive'
+                  isStructuredSets
+                    ? exercise.sets
+                        .slice(
+                          groupIndex * roundsPerSet,
+                          groupIndex * roundsPerSet + roundsPerSet,
+                        )
+                        .every((s) => s.completed)
+                      ? 'bg-accent'
+                      : isCurrent
+                        ? 'bg-accent/45 ring-1 ring-accent'
+                        : 'bg-interactive'
+                    : exercise.sets[groupIndex]?.completed
+                      ? 'bg-accent'
+                      : isCurrent
+                        ? 'bg-accent/45 ring-1 ring-accent'
+                        : 'bg-interactive'
                 }`}
               />
             )
-          })}
+            },
+          )}
         </div>
 
         <div className="flex flex-col items-center">
@@ -748,8 +892,10 @@ export function ExerciseCard({
             <p className="text-center text-base font-semibold text-text-primary">
               {allCompleted
                 ? 'Esercizio completato'
-                : timerPhase === 'change'
-                  ? `Preparati per il round ${activeSetIndex + 1}`
+                : isStructuredSets
+                  ? activeRoundIndex + 1 < roundsPerSet
+                    ? `Serie ${setDisplayNumber} di ${totalSetsCount} · Round ${activeRoundIndex + 1} di ${roundsPerSet}`
+                    : `Ultimo round · Serie ${setDisplayNumber} di ${totalSetsCount}`
                   : `Round ${activeSetIndex + 1} di ${totalSets}`}
             </p>
             {allCompleted && canRestoreTimedExercise ? (
@@ -851,6 +997,24 @@ export function ExerciseCard({
         >
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
+              {supersetNames ? (
+                <p className="mb-1 flex flex-wrap items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-accent">
+                  <Layers className="h-3 w-3 shrink-0" />
+                  Superset
+                  {supersetNames.map((name, i) => (
+                    <span
+                      key={name}
+                      className={
+                        i + 1 === supersetPosition
+                          ? 'text-text-primary'
+                          : 'text-text-muted'
+                      }
+                    >
+                      {i + 1}. {name}
+                    </span>
+                  ))}
+                </p>
+              ) : null}
               <h3 className="truncate text-base font-bold text-text-primary">
                 {exercise.exerciseName}
               </h3>
@@ -941,6 +1105,24 @@ export function ExerciseCard({
       {/* Exercise Header */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
+          {supersetNames ? (
+            <p className="mb-1 flex flex-wrap items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-accent">
+              <Layers className="h-3 w-3 shrink-0" />
+              Superset
+              {supersetNames.map((name, i) => (
+                <span
+                  key={name}
+                  className={
+                    i + 1 === supersetPosition
+                      ? 'text-text-primary'
+                      : 'text-text-muted'
+                  }
+                >
+                  {i + 1}. {name}
+                </span>
+              ))}
+            </p>
+          ) : null}
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-accent">
               {allCompleted ? 'Completato' : `Serie ${activeSetIndex + 1} di ${totalSets}`}

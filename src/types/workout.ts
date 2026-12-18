@@ -1,6 +1,9 @@
 export interface Exercise {
   id: string
   name: string
+  /** Identificativo condiviso dagli esercizi di uno stesso superset.
+   * L'ordine all'interno del superset è l'ordine nella lista `exercises`. */
+  supersetId?: string
   mode?: 'sets' | 'timed'
   sets: number
   targetReps: string
@@ -12,6 +15,9 @@ export interface Exercise {
   repeatCount?: number
   changeSeconds?: number
   transitionLabel?: 'change' | 'rest'
+  /** 'rounds' (default): ciclo unico di round con transizione tra i round.
+   * 'sets': ogni serie contiene repeatCount round; riposo tra le serie. */
+  timedStructure?: 'rounds' | 'sets'
 }
 
 export interface WorkoutPlan {
@@ -34,6 +40,9 @@ export interface CompletedSetLog {
 export interface ExerciseSessionLog {
   exerciseId: string
   exerciseName: string
+  /** Presente quando l'esercizio fa parte di un superset: stesso valore per
+   * tutti gli esercizi del gruppo. */
+  supersetId?: string
   mode?: 'sets' | 'timed'
   targetReps: string
   restSeconds: number
@@ -43,6 +52,7 @@ export interface ExerciseSessionLog {
   repeatCount?: number
   changeSeconds?: number
   transitionLabel?: 'change' | 'rest'
+  timedStructure?: 'rounds' | 'sets'
   sets: CompletedSetLog[]
 }
 
@@ -81,6 +91,11 @@ export interface TimedExerciseDisplay {
   roundNumber: number
   totalRounds: number
   transitionLabel: 'change' | 'rest'
+  timedStructure?: 'rounds' | 'sets'
+  /** Presente solo con timedStructure 'sets': numero della serie in corso. */
+  setNumber?: number
+  /** Presente solo con timedStructure 'sets': numero totale di serie. */
+  totalSets?: number
 }
 
 export interface RestTimerState {

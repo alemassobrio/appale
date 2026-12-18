@@ -43,16 +43,24 @@ type ExerciseSuggestion =
       item: ExerciseCatalogItem
     }
 
-const REST_PRESETS = [60, 90, 120, 180]
+const REST_PRESETS = [30, 45, 60, 90, 120, 180]
+const REST_MIN_SECONDS = 10
+const REST_MAX_SECONDS = 600
 const STEP_PRESETS = [1, 2, 2.5, 5]
-const TIMER_PRESETS = [15, 30, 45, 60, 90]
-const CHANGE_PRESETS = [0, 5, 10]
+const WEIGHT_MIN = 0
+const WEIGHT_MAX = 300
+const WEIGHT_STEP = 0.5
+const TIMER_PRESETS = [10, 15, 20, 30, 45, 60, 90]
+const TIMER_MIN_SECONDS = 5
+const TIMER_MAX_SECONDS = 600
+const CHANGE_PRESETS = [0, 3, 5, 10]
 const INTERVAL_PRESETS = [
   {
     label: 'Tabata classico · 20/10 × 8',
     timerSeconds: 20,
     changeSeconds: 10,
     repeatCount: 8,
+    timedStructure: 'rounds' as const,
     transitionLabel: 'rest',
   },
   {
@@ -60,6 +68,17 @@ const INTERVAL_PRESETS = [
     timerSeconds: 45,
     changeSeconds: 10,
     repeatCount: 2,
+    timedStructure: 'rounds' as const,
+    transitionLabel: 'change',
+  },
+  {
+    label: 'Cambio lato · 3 serie × (45/3) × 2',
+    timerSeconds: 45,
+    changeSeconds: 3,
+    repeatCount: 2,
+    sets: 3,
+    restSeconds: 45,
+    timedStructure: 'sets' as const,
     transitionLabel: 'change',
   },
   {
@@ -67,6 +86,7 @@ const INTERVAL_PRESETS = [
     timerSeconds: 60,
     changeSeconds: 10,
     repeatCount: 2,
+    timedStructure: 'rounds' as const,
     transitionLabel: 'change',
   },
 ] as const
@@ -80,6 +100,44 @@ const PRESET_GROUPS = [
 ] as const
 
 type PresetGroup = (typeof PRESET_GROUPS)[number]
+type TimedStructure = 'rounds' | 'sets'
+const SETS_MIN = 1
+const SETS_MAX = 10
+const ROUNDS_MIN = 1
+const ROUNDS_MAX = 20
+const WEIGHT_STEP_OPTIONS = [0.5, 1, 2, 2.5, 5] as const
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+function clampTimerSeconds(value: number): number {
+  return clamp(Math.round(value || 1), TIMER_MIN_SECONDS, TIMER_MAX_SECONDS)
+}
+
+function clampRepeatCount(value: number): number {
+  return clamp(Math.round(value || 1), ROUNDS_MIN, ROUNDS_MAX)
+}
+
+function clampChangeSeconds(value: number): number {
+  return clamp(Math.round(value || 0), 0, 30)
+}
+
+function clampRestSeconds(value: number): number {
+  return clamp(Math.round(value || REST_MIN_SECONDS), REST_MIN_SECONDS, REST_MAX_SECONDS)
+}
+
+function clampSets(value: number): number {
+  return clamp(Math.round(value || 1), SETS_MIN, SETS_MAX)
+}
+
+function clampWeight(value: number): number {
+  return clamp(
+    Math.round((value || 0) / WEIGHT_STEP) * WEIGHT_STEP,
+    WEIGHT_MIN,
+    WEIGHT_MAX,
+  )
+}
 type PresetFeedback = {
   id: string
   phase: 'flashing' | 'settled'
@@ -130,27 +188,28 @@ export function ExerciseFormSheet({
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [name, setName] = useState(initialExercise?.name ?? '')
   const [mode, setMode] = useState<'sets' | 'timed'>(initialExercise?.mode ?? 'sets')
-  const [sets, setSets] = useState(
-    Math.max(1, Math.min(10, initialExercise?.sets ?? 3)),
-  )
+  const [sets, setSets] = useState(clampSets(initialExercise?.sets ?? 3))
   const [targetReps, setTargetReps] = useState(initialExercise?.targetReps ?? '8-10')
-  const [restSeconds, setRestSeconds] = useState(initialExercise?.restSeconds ?? 60)
+  const [restSeconds, setRestSeconds] = useState(
+    clampRestSeconds(initialExercise?.restSeconds ?? 60),
+  )
   const [timerSeconds, setTimerSeconds] = useState(
-    Math.max(1, Math.min(600, initialExercise?.timerSeconds ?? 30)),
+    clampTimerSeconds(initialExercise?.timerSeconds ?? 30),
   )
   const [repeatCount, setRepeatCount] = useState(
-    initialExercise?.repeatCount ?? 3,
+    clampRepeatCount(initialExercise?.repeatCount ?? 3),
+  )
+  const [timedStructure, setTimedStructure] = useState<TimedStructure>(
+    initialExercise?.timedStructure ?? 'rounds',
   )
   const [changeSeconds, setChangeSeconds] = useState(
-    initialExercise?.changeSeconds === 5 || initialExercise?.changeSeconds === 10
-      ? initialExercise.changeSeconds
-      : 0,
+    clampChangeSeconds(initialExercise?.changeSeconds ?? 0),
   )
   const [transitionLabel, setTransitionLabel] = useState<'change' | 'rest'>(
     initialExercise?.transitionLabel ?? 'change',
   )
   const [defaultWeight, setDefaultWeight] = useState(
-    initialExercise?.defaultWeight ?? 20,
+    clampWeight(initialExercise?.defaultWeight ?? 20),
   )
   const [weightStep, setWeightStep] = useState(initialExercise?.weightStep ?? 2.5)
   const [notes, setNotes] = useState(initialExercise?.notes ?? '')
@@ -207,12 +266,43 @@ export function ExerciseFormSheet({
         ),
     )
   }, [activeFilter, name, userExercises])
-  const previewRepeatCount = Math.max(1, Math.round(repeatCount || 1))
-  const previewTimerSeconds = Math.max(1, Math.round(timerSeconds || 1))
-  const previewChangeSeconds = Math.max(0, Math.round(changeSeconds || 0))
-  const totalIntervalSeconds =
-    previewRepeatCount * previewTimerSeconds +
-    Math.max(0, previewRepeatCount - 1) * previewChangeSeconds
+  // Valori normalizzati usati sia dall'anteprima sia dal salvataggio: l'utente
+  // manipola solo controlli (stepper, chip, slider), mai testo digitato.
+  const workSeconds = clampTimerSeconds(timerSeconds)
+  const rounds = clampRepeatCount(repeatCount)
+  const sideChangeSeconds = clampChangeSeconds(changeSeconds)
+  const setCount = clampSets(sets)
+  const restBetween = clampRestSeconds(restSeconds)
+  const useStructuredSets = mode === 'timed' && timedStructure === 'sets'
+  const totalRoundsCount = useStructuredSets ? setCount * rounds : rounds
+  const transitionText =
+    timedStructure === 'rest' ? 'recupero' : 'cambio lato'
+  // Il recupero dopo l'ultima serie non viene proposto: si conta quindi uno in meno.
+  const setRestCount = useStructuredSets ? Math.max(0, setCount - 1) : 0
+  const previewTotalSeconds =
+    totalRoundsCount * workSeconds +
+    Math.max(0, totalRoundsCount - 1) * sideChangeSeconds +
+    setRestCount * restBetween
+
+  const stepTimerSeconds = (delta: number) => {
+    clearPresetFeedback('timer', 'interval')
+    setTimerSeconds((current) => clampTimerSeconds(current + delta))
+  }
+
+  const stepRounds = (delta: number) => {
+    clearPresetFeedback('interval')
+    setRepeatCount((current) => clampRepeatCount(current + delta))
+  }
+
+  const stepSets = (delta: number) => {
+    clearPresetFeedback('interval')
+    setSets((current) => clampSets(current + delta))
+  }
+
+  const stepRestSeconds = (delta: number) => {
+    clearPresetFeedback('rest')
+    setRestSeconds((current) => clampRestSeconds(current + delta))
+  }
 
   const cancelPresetTimer = (group: PresetGroup) => {
     const timerId = presetTimersRef.current[group]
@@ -292,20 +382,15 @@ export function ExerciseFormSheet({
     const preset = suggestion.item
     const nextMode = preset.mode ?? 'sets'
     setMode(nextMode)
-    setSets(Math.max(1, Math.min(10, Math.round(preset.sets))))
+    setSets(clampSets(preset.sets))
     setTargetReps(preset.targetReps || '10')
-    setRestSeconds(Math.max(10, Math.min(600, Math.round(preset.restSeconds))))
+    setRestSeconds(clampRestSeconds(preset.restSeconds))
     setWeightStep(preset.weightStep > 0 ? preset.weightStep : 2.5)
-    setDefaultWeight(Math.max(0, preset.defaultWeight))
-    setTimerSeconds(
-      Math.max(1, Math.min(600, Math.round(preset.timerSeconds ?? 30))),
-    )
-    setRepeatCount(Math.max(1, Math.round(preset.repeatCount ?? 3)))
-    setChangeSeconds(
-      preset.changeSeconds === 5 || preset.changeSeconds === 10
-        ? preset.changeSeconds
-        : 0,
-    )
+    setDefaultWeight(clampWeight(preset.defaultWeight))
+    setTimerSeconds(clampTimerSeconds(preset.timerSeconds ?? 30))
+    setRepeatCount(clampRepeatCount(preset.repeatCount ?? 3))
+    setTimedStructure(preset.timedStructure ?? 'rounds')
+    setChangeSeconds(clampChangeSeconds(preset.changeSeconds ?? 0))
     setTransitionLabel(preset.transitionLabel ?? 'change')
     clearPresetFeedback(...PRESET_GROUPS)
   }
@@ -338,16 +423,19 @@ export function ExerciseFormSheet({
     const draft: ExerciseDraft = {
       name: name.trim(),
       mode,
-      sets: Math.max(1, Math.min(10, Math.round(sets))),
+      sets: setCount,
       targetReps: targetReps.trim() || '10',
-      restSeconds: Math.max(10, Math.min(600, Math.round(restSeconds))),
-      defaultWeight: Math.max(0, Number(defaultWeight) || 0),
+      restSeconds: restBetween,
+      defaultWeight: clampWeight(Number(defaultWeight)),
       weightStep: Number(weightStep) > 0 ? Number(weightStep) : 2.5,
       notes: notes.trim(),
-      timerSeconds: Math.max(1, Math.min(600, Math.round(timerSeconds))),
-      repeatCount: Math.max(1, Math.round(repeatCount)),
-      changeSeconds,
+      timerSeconds: workSeconds,
+      repeatCount: rounds,
+      changeSeconds: sideChangeSeconds,
       transitionLabel,
+      // Senza questo campo la struttura "serie × round" non arriverebbe mai
+      // all'esercizio e il recupero tra le serie non verrebbe innescato.
+      timedStructure: mode === 'timed' ? timedStructure : undefined,
     }
     close(() => onSave(draft))
   }
@@ -581,18 +669,54 @@ export function ExerciseFormSheet({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                      Peso base (kg)
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      step="0.5"
-                      min={0}
-                      value={defaultWeight}
-                      onChange={(e) => setDefaultWeight(Number(e.target.value))}
-                      className="min-h-11 w-full rounded-[var(--theme-radius-md)] border border-border-default bg-elevated px-3.5 text-sm text-text-primary tabular-nums focus:border-accent focus:outline-none"
-                    />
+                    <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                        Peso base (kg)
+                      </p>
+                      <span className="text-xs font-bold text-text-primary tabular-nums">
+                        {defaultWeight} kg
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-elevated p-1">
+                      <button
+                        type="button"
+                        aria-label="Diminuisci peso base"
+                        disabled={defaultWeight <= WEIGHT_MIN}
+                        onClick={() =>
+                          setDefaultWeight((current) =>
+                            clampWeight(current - WEIGHT_STEP),
+                          )
+                        }
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
+                      <input
+                        type="range"
+                        min={WEIGHT_MIN}
+                        max={WEIGHT_MAX}
+                        step={WEIGHT_STEP}
+                        value={defaultWeight}
+                        onChange={(event) =>
+                          setDefaultWeight(clampWeight(Number(event.target.value)))
+                        }
+                        aria-label="Peso base in chilogrammi"
+                        className="h-9 min-w-0 flex-1 accent-accent"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Aumenta peso base"
+                        disabled={defaultWeight >= WEIGHT_MAX}
+                        onClick={() =>
+                          setDefaultWeight((current) =>
+                            clampWeight(current + WEIGHT_STEP),
+                          )
+                        }
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
 
                   <div>
@@ -625,52 +749,173 @@ export function ExerciseFormSheet({
             ) : (
               <>
                 <div>
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                    Preset intervalli
-                  </p>
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                      Preset rapidi
+                    </p>
                   <div className="grid gap-2">
-                    {INTERVAL_PRESETS.map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        data-feedback="tap"
-                        aria-pressed={
-                          timerSeconds === preset.timerSeconds &&
-                          changeSeconds === preset.changeSeconds &&
-                          repeatCount === preset.repeatCount &&
-                          transitionLabel === preset.transitionLabel
-                        }
-                        onClick={() => {
-                          setTimerSeconds(preset.timerSeconds)
-                          setChangeSeconds(preset.changeSeconds)
-                          setRepeatCount(preset.repeatCount)
-                          setTransitionLabel(preset.transitionLabel)
-                          activatePreset('interval', preset.label, [
-                            'timer',
-                            'change',
-                            'transition',
-                          ])
-                        }}
-                        className={`min-h-11 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated px-3 text-left text-xs font-semibold text-text-secondary transition-colors ${presetFeedbackClass(
-                          'interval',
-                          preset.label,
-                          timerSeconds === preset.timerSeconds &&
-                            changeSeconds === preset.changeSeconds &&
-                            repeatCount === preset.repeatCount &&
-                            transitionLabel === preset.transitionLabel,
-                        )}`}
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
+                    {INTERVAL_PRESETS.map((preset) => {
+                      const matches =
+                        timerSeconds === preset.timerSeconds &&
+                        changeSeconds === preset.changeSeconds &&
+                        repeatCount === preset.repeatCount &&
+                        transitionLabel === preset.transitionLabel &&
+                        timedStructure === preset.timedStructure
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          data-feedback="tap"
+                          aria-pressed={matches}
+                          onClick={() => {
+                            setTimerSeconds(preset.timerSeconds)
+                            setChangeSeconds(preset.changeSeconds)
+                            setRepeatCount(preset.repeatCount)
+                            setTimedStructure(preset.timedStructure)
+                            setTransitionLabel(preset.transitionLabel)
+                            if ('sets' in preset) setSets(preset.sets)
+                            if ('restSeconds' in preset) {
+                              setRestSeconds(preset.restSeconds)
+                            }
+                            activatePreset('interval', preset.label, [
+                              'timer',
+                              'change',
+                              'transition',
+                              'rest',
+                            ])
+                          }}
+                          className={`min-h-11 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated px-3 text-left text-xs font-semibold text-text-secondary transition-colors ${presetFeedbackClass(
+                            'interval',
+                            preset.label,
+                            matches,
+                          )}`}
+                        >
+                          {preset.label}
+                        </button>
+                      )
+                    })}
                   </div>
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                    Durata lavoro (secondi)
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                    Struttura dell'esercizio
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {([
+                      ['rounds', 'Ciclo unico'],
+                      ['sets', 'Serie × Round'],
+                    ] as const).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={timedStructure === value}
+                        onClick={() => {
+                          clearPresetFeedback('interval')
+                          setTimedStructure(value)
+                        }}
+                        className={`min-h-11 rounded-[var(--theme-radius-sm)] border px-2 text-xs font-semibold transition-colors ${
+                          timedStructure === value
+                            ? 'border-accent-border bg-accent-soft text-accent'
+                            : 'border-border-default bg-elevated text-text-secondary'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-4 text-text-muted">
+                    {timedStructure === 'sets'
+                      ? 'Ciascuna serie ripete l’intero ciclo; il recupero si inserisce solo tra le serie.'
+                      : 'Tutti i round di seguito, con una transizione tra l’uno e l’altro.'}
+                  </p>
+                </div>
+
+                {useStructuredSets ? (
+                  <div>
+                    <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                        Serie
+                      </p>
+                      <span className="text-[11px] text-text-muted tabular-nums">
+                        {SETS_MIN}–{SETS_MAX}
+                      </span>
+                    </div>
+                    <div className="flex min-h-11 items-center justify-between rounded-[var(--theme-radius-md)] border border-border-default bg-elevated p-1">
+                      <button
+                        type="button"
+                        aria-label="Diminuisci serie"
+                        disabled={sets <= SETS_MIN}
+                        onClick={() => stepSets(-1)}
+                        className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
+                      <span
+                        className="min-w-8 text-center text-base font-bold text-text-primary tabular-nums"
+                        aria-live="polite"
+                      >
+                        {setCount}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Aumenta serie"
+                        disabled={sets >= SETS_MAX}
+                        onClick={() => stepSets(1)}
+                        className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <p className="mt-1 text-[11px] text-text-muted">
+                      Totale: {setCount} serie × {rounds} round = {totalRoundsCount}{' '}
+                      round
+                    </p>
+                  </div>
+                ) : null}
+
+                <div>
+                  <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                      Durata lavoro
+                    </p>
+                    <span className="text-xs font-bold text-text-primary tabular-nums">
+                      {workSeconds}s
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-elevated p-1">
+                    <button
+                      type="button"
+                      aria-label="Diminuisci durata lavoro"
+                      disabled={workSeconds <= TIMER_MIN_SECONDS}
+                      onClick={() => stepTimerSeconds(-WEIGHT_STEP * 10)}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <input
+                      type="range"
+                      min={TIMER_MIN_SECONDS}
+                      max={TIMER_MAX_SECONDS}
+                      step={1}
+                      value={workSeconds}
+                      onChange={(event) => {
+                        clearPresetFeedback('timer', 'interval')
+                        setTimerSeconds(clampTimerSeconds(Number(event.target.value)))
+                      }}
+                      aria-label="Durata lavoro in secondi"
+                      className="h-9 min-w-0 flex-1 accent-accent"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Aumenta durata lavoro"
+                      disabled={workSeconds >= TIMER_MAX_SECONDS}
+                      onClick={() => stepTimerSeconds(WEIGHT_STEP * 10)}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="mt-2 grid grid-cols-4 gap-2">
                     {TIMER_PRESETS.map((seconds) => (
                       <button
                         key={seconds}
@@ -689,88 +934,124 @@ export function ExerciseFormSheet({
                         {seconds}s
                       </button>
                     ))}
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      max={600}
-                      value={timerSeconds}
-                      onChange={(e) => {
-                        clearPresetFeedback('timer', 'interval')
-                        setTimerSeconds(Number(e.target.value))
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                      {useStructuredSets ? 'Round per serie' : 'Numero di round'}
+                    </p>
+                    <span className="text-[11px] text-text-muted tabular-nums">
+                      {ROUNDS_MIN}–{ROUNDS_MAX}
+                    </span>
+                  </div>
+                  <div className="flex min-h-11 items-center justify-between rounded-[var(--theme-radius-md)] border border-border-default bg-elevated p-1">
+                    <button
+                      type="button"
+                      aria-label="Diminuisci round"
+                      disabled={repeatCount <= ROUNDS_MIN}
+                      onClick={() => stepRounds(-1)}
+                      className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <span
+                      className="min-w-8 text-center text-base font-bold text-text-primary tabular-nums"
+                      aria-live="polite"
+                    >
+                      {rounds}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Aumenta round"
+                      disabled={repeatCount >= ROUNDS_MAX}
+                      onClick={() => stepRounds(1)}
+                      className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                      {useStructuredSets
+                        ? 'Cambio lato tra i round'
+                        : 'Transizione tra i round'}
+                    </p>
+                    <span className="text-xs font-bold text-text-primary tabular-nums">
+                      {sideChangeSeconds === 0
+                        ? 'nessuna'
+                        : `${sideChangeSeconds}s`}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-elevated p-1">
+                    <button
+                      type="button"
+                      aria-label="Diminuisci cambio lato"
+                      disabled={sideChangeSeconds <= 0}
+                      onClick={() => {
+                        clearPresetFeedback('change', 'interval', 'transition')
+                        setChangeSeconds((current) => clampChangeSeconds(current - 1))
                       }}
-                      aria-label="Durata lavoro in secondi"
-                      className="min-h-10 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated px-2 text-center text-xs font-semibold text-text-primary tabular-nums focus:border-accent focus:outline-none"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <input
+                      type="range"
+                      min={0}
+                      max={30}
+                      step={1}
+                      value={sideChangeSeconds}
+                      onChange={(event) => {
+                        clearPresetFeedback('change', 'interval', 'transition')
+                        setChangeSeconds(clampChangeSeconds(Number(event.target.value)))
+                      }}
+                      aria-label="Cambio lato in secondi"
+                      className="h-9 min-w-0 flex-1 accent-accent"
                     />
+                    <button
+                      type="button"
+                      aria-label="Aumenta cambio lato"
+                      disabled={sideChangeSeconds >= 30}
+                      onClick={() => {
+                        clearPresetFeedback('change', 'interval', 'transition')
+                        setChangeSeconds((current) => clampChangeSeconds(current + 1))
+                      }}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="mt-2 grid grid-cols-4 gap-2">
+                    {CHANGE_PRESETS.map((seconds) => (
+                      <button
+                        key={seconds}
+                        type="button"
+                        aria-pressed={changeSeconds === seconds}
+                        onClick={() => {
+                          setChangeSeconds(seconds)
+                          activatePreset('change', String(seconds), [
+                            'interval',
+                            'transition',
+                          ])
+                        }}
+                        className={`min-h-10 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated text-xs font-semibold text-text-secondary transition-colors ${presetFeedbackClass(
+                          'change',
+                          String(seconds),
+                          changeSeconds === seconds,
+                        )}`}
+                      >
+                        {seconds === 0 ? 'No' : `${seconds}s`}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                      Numero di round
-                    </label>
-                    <div className="flex min-h-11 items-center justify-between rounded-[var(--theme-radius-md)] border border-border-default bg-elevated p-1">
-                      <button
-                        type="button"
-                        aria-label="Diminuisci ripetizioni timer"
-                        disabled={repeatCount <= 1}
-                        onClick={() => {
-                          clearPresetFeedback('interval')
-                          setRepeatCount((current) => Math.max(1, current - 1))
-                        }}
-                        className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
-                      >
-                        <Minus className="h-4 w-4" />
-                      </button>
-                      <span className="text-base font-bold text-text-primary tabular-nums">
-                        {repeatCount}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label="Aumenta ripetizioni timer"
-                        onClick={() => {
-                          clearPresetFeedback('interval')
-                          setRepeatCount((current) => current + 1)
-                        }}
-                        className="flex h-9 w-9 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <fieldset>
-                    <legend className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                      Transizione round
-                    </legend>
-                    <div className="grid grid-cols-3 gap-1">
-                      {CHANGE_PRESETS.map((seconds) => (
-                        <button
-                          key={seconds}
-                          type="button"
-                          aria-pressed={changeSeconds === seconds}
-                          onClick={() => {
-                            setChangeSeconds(seconds)
-                            activatePreset('change', String(seconds), [
-                              'interval',
-                              'transition',
-                            ])
-                          }}
-                          className={`min-h-11 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated px-1 text-xs font-semibold text-text-secondary transition-colors ${presetFeedbackClass(
-                            'change',
-                            String(seconds),
-                            changeSeconds === seconds,
-                          )}`}
-                        >
-                          {seconds === 0 ? 'No' : `${seconds}s`}
-                        </button>
-                      ))}
-                    </div>
-                  </fieldset>
-                </div>
-
-                {changeSeconds > 0 ? (
+                {sideChangeSeconds > 0 ? (
                   <fieldset>
                     <legend className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-text-secondary">
                       Tipo di transizione
@@ -802,33 +1083,150 @@ export function ExerciseFormSheet({
                   </fieldset>
                 ) : null}
 
+                {useStructuredSets ? (
+                  <div>
+                    <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                        Recupero tra le serie
+                      </p>
+                      <span className="text-xs font-bold text-text-primary tabular-nums">
+                        {restBetween}s
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-elevated p-1">
+                      <button
+                        type="button"
+                        aria-label="Diminuisci recupero tra le serie"
+                        disabled={restSeconds <= REST_MIN_SECONDS}
+                        onClick={() => stepRestSeconds(-WEIGHT_STEP * 10)}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                      >
+                        <Minus className="h-4 w-4" />
+                      </button>
+                      <input
+                        type="range"
+                        min={REST_MIN_SECONDS}
+                        max={REST_MAX_SECONDS}
+                        step={5}
+                        value={restSeconds}
+                        onChange={(event) => {
+                          clearPresetFeedback('rest')
+                          setRestSeconds(clampRestSeconds(Number(event.target.value)))
+                        }}
+                        aria-label="Recupero tra le serie in secondi"
+                        className="h-9 min-w-0 flex-1 accent-accent"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Aumenta recupero tra le serie"
+                        disabled={restSeconds >= REST_MAX_SECONDS}
+                        onClick={() => stepRestSeconds(WEIGHT_STEP * 10)}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <div className="mt-2 grid grid-cols-6 gap-1.5">
+                      {REST_PRESETS.map((seconds) => (
+                        <button
+                          key={seconds}
+                          type="button"
+                          aria-pressed={restSeconds === seconds}
+                          onClick={() => {
+                            setRestSeconds(seconds)
+                            activatePreset('rest', String(seconds))
+                          }}
+                          className={`min-h-10 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated text-xs font-semibold text-text-secondary transition-colors ${presetFeedbackClass(
+                            'rest',
+                            String(seconds),
+                            restSeconds === seconds,
+                          )}`}
+                        >
+                          {seconds}s
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
                 <div
                   aria-live="polite"
-                  className="rounded-[var(--theme-radius-sm)] border border-accent-border bg-accent-soft px-3 py-2.5 text-xs text-text-primary"
+                  className="space-y-1.5 rounded-[var(--theme-radius-sm)] border border-accent-border bg-accent-soft px-3 py-2.5 text-xs text-text-primary"
                 >
                   <p className="font-semibold">
-                    {previewRepeatCount} round × {previewTimerSeconds}s lavoro
-                    {previewRepeatCount > 1 && previewChangeSeconds > 0
-                      ? ` + ${previewChangeSeconds}s ${
-                          transitionLabel === 'rest' ? 'recupero' : 'cambio lato'
-                        } tra i round`
-                      : ''}
-                    {' = Totale '}
-                    {formatSeconds(totalIntervalSeconds)}
+                    {useStructuredSets
+                      ? `${setCount} serie × [ ${rounds} round da ${workSeconds}s${
+                          sideChangeSeconds > 0
+                            ? ` + ${sideChangeSeconds}s ${transitionText}`
+                            : ''
+                        } ]`
+                      : `${rounds} round da ${workSeconds}s${
+                          sideChangeSeconds > 0
+                            ? ` + ${sideChangeSeconds}s ${transitionText}`
+                            : ''
+                        }`}
+                    {' · Totale '}
+                    {formatSeconds(previewTotalSeconds)}
                   </p>
-                  <p className="mt-1 text-text-secondary">
-                    Il primo round parte subito; la transizione avviene solo tra
-                    i round, non dopo l’ultimo.
-                  </p>
+                  {useStructuredSets ? (
+                    <p className="text-text-secondary">
+                      {setRestCount > 0
+                        ? `${setRestCount} recuperi da ${restBetween}s tra le serie · nessun riposo dopo l’ultima serie`
+                        : 'Con una sola serie non c’è recupero da inserire'}
+                    </p>
+                  ) : (
+                    <p className="text-text-secondary">
+                      Il primo round parte subito; la transizione avviene solo tra
+                      i round, non dopo l’ultimo.
+                    </p>
+                  )}
                 </div>
               </>
             )}
 
             <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary">
-                Recupero dopo l’esercizio (secondi)
-              </label>
-              <div className="grid grid-cols-5 gap-2">
+              <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
+                  {useStructuredSets ? 'Recupero a fine serie' : 'Recupero finale'}
+                </p>
+                <span className="text-xs font-bold text-text-primary tabular-nums">
+                  {restSeconds}s
+                </span>
+              </div>
+              <div className="flex items-center gap-2 rounded-[var(--theme-radius-md)] border border-border-default bg-elevated p-1">
+                <button
+                  type="button"
+                  aria-label="Diminuisci recupero"
+                  disabled={restSeconds <= REST_MIN_SECONDS}
+                  onClick={() => stepRestSeconds(-WEIGHT_STEP * 10)}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                >
+                  <Minus className="h-4 w-4" />
+                </button>
+                <input
+                  type="range"
+                  min={REST_MIN_SECONDS}
+                  max={REST_MAX_SECONDS}
+                  step={5}
+                  value={restSeconds}
+                  onChange={(event) => {
+                    clearPresetFeedback('rest')
+                    setRestSeconds(clampRestSeconds(Number(event.target.value)))
+                  }}
+                  aria-label="Recupero in secondi"
+                  className="h-9 min-w-0 flex-1 accent-accent"
+                />
+                <button
+                  type="button"
+                  aria-label="Aumenta recupero"
+                  disabled={restSeconds >= REST_MAX_SECONDS}
+                  onClick={() => stepRestSeconds(WEIGHT_STEP * 10)}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] bg-interactive text-text-primary disabled:opacity-40"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-2 grid grid-cols-6 gap-1.5">
                 {REST_PRESETS.map((sec) => (
                   <button
                     key={sec}
@@ -847,20 +1245,12 @@ export function ExerciseFormSheet({
                     {sec}s
                   </button>
                 ))}
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={10}
-                  max={600}
-                  value={restSeconds}
-                  onChange={(e) => {
-                    clearPresetFeedback('rest')
-                    setRestSeconds(Number(e.target.value))
-                  }}
-                  aria-label="Riposo personalizzato in secondi"
-                  className="min-h-10 rounded-[var(--theme-radius-sm)] border border-border-default bg-elevated px-2 text-center text-xs font-semibold text-text-primary tabular-nums focus:border-accent focus:outline-none"
-                />
               </div>
+              <p className="mt-1 text-[11px] leading-4 text-text-muted">
+                {mode === 'timed' && useStructuredSets
+                  ? 'Usato tra le serie: dopo l’ultima serie l’esercizio si considera concluso.'
+                  : 'Partenza del recupero dopo la conclusione dell’esercizio.'}
+              </p>
             </div>
           </section>
 

@@ -179,10 +179,16 @@ export function HomeView({
           <div className="space-y-3">
             {plans.map((plan) => {
               const lastDate = getPlanLastSessionDate(plan.id)
-              const totalSets = plan.exercises.reduce(
-                (acc, ex) => acc + (ex.mode === 'timed' ? 0 : ex.sets),
-                0,
-              )
+              const totalSets = plan.exercises.reduce((acc, ex) => {
+                // I piani a tempo contengono sempre round per serie: la serie
+                // visualizzata è `sets / round per serie`, anche in "ciclo unico"
+                // (una sola serie).
+                if (ex.mode === 'timed') {
+                  const roundsPerSet = Math.max(1, Math.round(ex.repeatCount ?? 1))
+                  return acc + Math.max(1, Math.ceil(ex.sets / roundsPerSet))
+                }
+                return ex.mode === 'timed' ? 0 : ex.sets
+              }, 0)
               const totalRounds = plan.exercises.reduce(
                 (acc, ex) =>
                   acc + (ex.mode === 'timed' ? ex.repeatCount ?? ex.sets : 0),

@@ -83,7 +83,10 @@ export function buildActiveWorkoutFromPlan(
       1,
       Math.round(ex.repeatCount ?? ex.sets),
     )
-    const setCount = ex.mode === 'timed' ? repeatCount : ex.sets
+    // Struttura "a serie": ogni serie contiene repeatCount round e il numero
+    // di serie è ex.sets; quindi i record-log sono sets × repeatCount.
+    const isStructuredSets = ex.mode === 'timed' && ex.timedStructure === 'sets'
+    const setCount = isStructuredSets ? ex.sets * repeatCount : ex.mode === 'timed' ? repeatCount : ex.sets
 
     const sets: CompletedSetLog[] = Array.from({ length: setCount }, (_, index) => {
       const prevSet = last?.sets[index] ?? last?.sets[last.sets.length - 1]
@@ -98,6 +101,7 @@ export function buildActiveWorkoutFromPlan(
     return {
       exerciseId: ex.id,
       exerciseName: ex.name,
+      ...(ex.supersetId ? { supersetId: ex.supersetId } : {}),
       mode: ex.mode ?? 'sets',
       targetReps: ex.targetReps,
       restSeconds: ex.restSeconds,
@@ -107,6 +111,7 @@ export function buildActiveWorkoutFromPlan(
       repeatCount,
       changeSeconds: ex.changeSeconds ?? 0,
       transitionLabel: ex.transitionLabel ?? 'change',
+      timedStructure: isStructuredSets ? 'sets' : 'rounds',
       sets,
     }
   })
